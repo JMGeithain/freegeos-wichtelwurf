@@ -115,6 +115,10 @@
     @message void MSG_WP_SOUND(word snd);   /* Klang SND_... spielen */
 @endc;
 
+/* Programm-Objekt: merkt, wenn ein anderes Programm nach vorn kommt */
+@class WApplicationClass, GenApplicationClass;
+@endc;
+
 /* Inhalt der Ansicht: gibt Tasten an das Spielfeld weiter */
 @class WContentClass, VisContentClass;
 @endc;
@@ -129,13 +133,16 @@
     @message void MSG_WF_RELOAD();          /* Schneebaelle formen */
     @message void MSG_WF_BEST();            /* Bestenliste zeigen */
     @message void MSG_WF_CLEAR_BEST();      /* Bestenliste loeschen */
-    @message void MSG_WF_FOCUS_LOST();      /* anderes Fenster ist vorn */
+    @message void MSG_WF_APP_LEFT();        /* anderes Programm ist vorn */
+    @message void MSG_WF_ABOUT();           /* Info-Fenster oeffnen */
+    @message void MSG_WF_ASK_CLEAR();       /* Rueckfrage: Liste loeschen? */
     @message (GEN_BOOLEAN_GROUP_APPLY_MSG) MSG_WF_SET_OPTIONS;
     @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_WF_SET_COLORS;
 @endc;
 
 /* neverSaved: Der Prozess-Zustand wird nicht in eine Datei gesichert */
 @classdecl WProcessClass, neverSaved;
+@classdecl WApplicationClass;
 @classdecl WContentClass;
 @classdecl WFieldClass;
 
@@ -145,7 +152,7 @@
 
 @start AppResource;
 
-@object GenApplicationClass WApp = {
+@object WApplicationClass WApp = {
     GI_visMoniker = list { @WTextMoniker, @WLargeIconMoniker,
                            @WSmallIconMoniker, @WTinyIconMoniker,
                            @WMiniIconMoniker };
@@ -237,8 +244,7 @@
 }
 @object GenTriggerClass WInfoTrigger = {
     GI_visMoniker = 'I', "Info \237ber Wichtelwurf";
-    GTI_destination = @WAboutDialog;
-    GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
+    GTI_destination = @WField;  GTI_actionMsg = MSG_WF_ABOUT;
     HINT_TRIGGER_BRINGS_UP_WINDOW;
 }
 
@@ -253,7 +259,7 @@
     HINT_MINIMUM_SIZE = { SST_PIXELS | 230, 0, 0 };     /* ganzer Titel */
 }
 @object GenGlyphClass WAboutLine1 = { GI_visMoniker = "Wichtelwurf"; }
-@object GenGlyphClass WAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass WAboutLine2 = { GI_visMoniker = "Version 1.0.1"; }
 @object GenGlyphClass WAboutLogoGlyph = { GI_visMoniker = list { @WAboutLogo }; }
 @object GenGlyphClass WAboutLine4 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
 @object GenGlyphClass WAboutLine5 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }
@@ -332,16 +338,15 @@
 }
 @object GenTriggerClass WClearTrigger = {
     GI_visMoniker = 'l', "Bestenliste l\232schen";  /* "..." haengt GEOS an */
-    GTI_destination = @WClearDialog;
-    GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
+    GTI_destination = @WField;  GTI_actionMsg = MSG_WF_ASK_CLEAR;
     HINT_TRIGGER_BRINGS_UP_WINDOW;
 }
 
-/* Rueckfrage; "Abbrechen" fuegt GEOS bei GIT_COMMAND selbst an */
+/* Rueckfrage. "Abbrechen" ist vorgewaehlt und gilt auch bei Esc
+ * (VMO_CANCEL), damit Enter nicht aus Versehen loescht. */
 @object GenInteractionClass WClearDialog = {
     GI_visMoniker = "Bestenliste l\232schen";
-    GI_comp = @WClearText, @WClearYes;
-    GII_type = GIT_COMMAND;
+    GI_comp = @WClearText, @WClearYes, @WClearNo;
     GII_visibility = GIV_DIALOG;
     GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
 }
@@ -353,6 +358,13 @@
     GTI_destination = @WField;  GTI_actionMsg = MSG_WF_CLEAR_BEST;
     GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
     HINT_SEEK_REPLY_BAR;
+}
+@object GenTriggerClass WClearNo = {
+    GI_visMoniker = @VMO_CANCEL, "Abbrechen";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+    HINT_DEFAULT_FOCUS;
 }
 
 /* ---------- Spielfeld und Knopfleiste ---------- */
@@ -629,8 +641,17 @@ StopTimer(void)
 }
 
 /***********************************************************************
- *              Inhalt (WContentClass): Tastatur und Fokus
+ *              Programm-Objekt und Inhalt: Fokus und Tastatur
  ***********************************************************************/
+
+/* Ein anderes Programm ist jetzt vorn: Spiel anhalten. Das gehoert ans
+ * Programm-Objekt und nicht an WContent: Die Ansicht verliert den Fokus
+ * schon, wenn man einen Knopf oder ein Menue des Spiels anklickt. */
+@method WApplicationClass, MSG_META_LOST_FOCUS_EXCL
+{
+    @callsuper();
+    @send WField::MSG_WF_APP_LEFT();
+}
 
 /* Taste gedrueckt: ohne Alt/Strg zuerst dem Spielfeld anbieten. Was es
  * nicht kennt (Menuekuerzel, Loslassen), bekommt die Oberklasse. */
@@ -641,13 +662,6 @@ StopTimer(void)
         if (@call WField::MSG_WF_KEY(character)) return;
     }
     @callsuper();
-}
-
-/* Ein anderes Fenster ist jetzt vorn: Spiel anhalten */
-@method WContentClass, MSG_META_LOST_SYS_FOCUS_EXCL
-{
-    @callsuper();
-    @send WField::MSG_WF_FOCUS_LOST();
 }
 
 /***********************************************************************
@@ -825,9 +839,22 @@ StopTimer(void)
     ArmTimer();
 }
 
-@method WFieldClass, MSG_WF_FOCUS_LOST
+@method WFieldClass, MSG_WF_APP_LEFT
 {
     if (sMode == M_PLAY) TogglePause();
+}
+
+/* Dialoge ueber dem Spielfeld: ein laufendes Spiel wartet solange */
+@method WFieldClass, MSG_WF_ABOUT
+{
+    if (sMode == M_PLAY) TogglePause();
+    @call WAboutDialog::MSG_GEN_INTERACTION_INITIATE();
+}
+
+@method WFieldClass, MSG_WF_ASK_CLEAR
+{
+    if (sMode == M_PLAY) TogglePause();
+    @call WClearDialog::MSG_GEN_INTERACTION_INITIATE();
 }
 
 /* Toene und Schneefall aus dem Menue Optionen */

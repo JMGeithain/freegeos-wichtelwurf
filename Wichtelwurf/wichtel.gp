@@ -63,5 +63,6 @@ resource LandCode     code read-only shared
 resource DrawCode     code read-only shared
 resource LogicCode    code read-only shared
 
+export WApplicationClass
 export WContentClass
 export WFieldClass

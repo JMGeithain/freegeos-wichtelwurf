@@ -42,7 +42,7 @@ zählt jeder doppelt.
 | P, Esc | Pause / weiter |
 | N, F2 | neues Spiel |
 
-Wechselst du in ein anderes Fenster, macht das Spiel von selbst Pause.
+Wechselst du in ein anderes Programm, macht das Spiel von selbst Pause.
 *Optionen*: Töne, Schneefall, 16 oder viele Farben, Bestenliste löschen.
 Alles steht in `GEOS.INI` unter `[Wichtelwurf]`.
 
