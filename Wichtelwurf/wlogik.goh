@@ -1,0 +1,872 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Wichtelwurf 1.0 fuer FreeGEOS
+ *  DATEI:     wlogik.goh  -  die Spielregeln
+ *
+ *  Gezeichnet wird hier nichts. Step() rechnet ein Dreissigstel einer
+ *  Sekunde weiter: fuer jede Figur ruft es die Move-Funktion ihrer Art
+ *  auf, danach laesst es neue Wichtel erscheinen und die Zeit ablaufen.
+ *
+ *  Tempo steht in 1/16 Punkt je Schritt: 16 = 1 Punkt je Schritt =
+ *  30 Punkte je Sekunde.
+ *
+ *  Bedeutung von p und q in struct Fig, je nach Art:
+ *    T_FLY, T_MINI, T_OWL   q = Hoehe, um die sie schaukeln (1/16);
+ *                           T_FLY: p = Farbe der Muetze (0 bis 2)
+ *    T_PEEK      p = Nummer des Verstecks, q = Oberkante (1/16),
+ *                vx = so viele Schritte bleibt er oben
+ *    T_EFFECT    p = erstes Bild, q = Zahl der Bilder
+ *    T_BALL      p, q = Ziel x, y in Bildpunkten
+ *    T_LABEL     p = Punkte, q = 1: Sekunden statt Punkte
+ *    T_FLAKE     p = Bild
+ *    T_TWINKLE, T_SMOKE, T_LANTERN, T_LIGHT   p = Phase bzw. Nummer
+ *
+ ***********************************************************************/
+
+#pragma code_seg("LogicCode")
+
+/***********************************************************************
+ *              Tabellen
+ ***********************************************************************/
+
+/* Eine Sinuswelle, 64 Schritte, Ausschlag 48/16 = 3 Punkte: Schaukeln */
+static const sbyte waveTab[64] = {
+      0,  5,  9, 14, 18, 23, 27, 30, 34, 37, 40, 42, 44, 46, 47, 48,
+     48, 48, 47, 46, 44, 42, 40, 37, 34, 30, 27, 23, 18, 14,  9,  5,
+      0, -5, -9,-14,-18,-23,-27,-30,-34,-37,-40,-42,-44,-46,-47,-48,
+    -48,-48,-47,-46,-44,-42,-40,-37,-34,-30,-27,-23,-18,-14, -9, -5
+};
+#define WAVE(t)     ((sword) waveTab[(t) & 63])
+
+/* Wer als Naechstes kommt; die Haeufigkeit steckt in den Wiederholungen */
+static const byte spawnTab[16] = {
+    T_FLY, T_FLY, T_FLY, T_FLY, T_MINI, T_MINI, T_SLED, T_SLED,
+    T_SKI, T_SKI, T_PEEK, T_PEEK, T_PEEK, T_PEEK, T_OWL, T_OWL
+};
+
+/* Verstecke: x des Wichtels und Oberkante, hinter der er steckt */
+#define NUM_SPOTS   5
+#define SPOT_WALL   3           /* Schneemauer: Platz dahinter ist beliebig */
+static const sword spotTab[NUM_SPOTS][2] = {
+    {128, 146}, {425, 140},     /* Schornsteine */
+    { 18, 223},                 /* Fass */
+    {262, 242},                 /* Schneemauer */
+    {498, 232}                  /* Geschenk */
+};
+
+/* Punkte je Art (Index T_...) */
+static const byte pointTab[7] = { 0, 10, 25, 15, 25, 20, 0 };
+#define OWL_MINUS   25
+#define LANTERN_PTS 100
+
+/* Feste Figuren: Platz, Art, Bild, p, x, y */
+static const sword staticTab[][6] = {
+    { F_TWINKLE,     T_TWINKLE, SP_NONE,   0,  60,   6 },
+    { F_TWINKLE + 1, T_TWINKLE, SP_NONE,  29, 306,   4 },
+    { F_TWINKLE + 2, T_TWINKLE, SP_NONE,  53, 440,  24 },
+    { F_TWINKLE + 3, T_TWINKLE, SP_NONE,  80, 160,  32 },
+    { F_TWINKLE + 4, T_TWINKLE, SP_NONE, 104, 588,  30 },
+    { F_SMOKE,       T_SMOKE,   SP_NONE,   0, 150, 142 },
+    { F_SMOKE + 1,   T_SMOKE,   SP_NONE,  30, 150, 142 },
+    { F_SMOKE + 2,   T_SMOKE,   SP_NONE,  60, 150, 142 },
+    { F_SMOKE + 3,   T_SMOKE,   SP_NONE,  15, 447, 136 },
+    { F_SMOKE + 4,   T_SMOKE,   SP_NONE,  45, 447, 136 },
+    { F_SMOKE + 5,   T_SMOKE,   SP_NONE,  75, 447, 136 },
+    { F_LANTERN,     T_LANTERN, SP_LAN0,   0, 249, 185 },
+    { F_LANTERN + 1, T_LANTERN, SP_LAN0,   1, 272, 192 },
+    { F_LANTERN + 2, T_LANTERN, SP_LAN0,   2, 295, 195 },
+    { F_LANTERN + 3, T_LANTERN, SP_LAN0,   3, 318, 192 },
+    { F_LANTERN + 4, T_LANTERN, SP_LAN0,   4, 341, 185 },
+    { F_SNOWMAN,     T_SNOWMAN, SP_MAN0,   0, 190, 244 },
+    { F_TREES,       T_STATIC,  SP_FIRA,   0, 530, 194 },
+    { F_TREES + 1,   T_STATIC,  SP_FIRB,   0, -34, 212 },
+    { F_TREES + 2,   T_STATIC,  SP_STAR,   0, 569, 186 },
+    /* Kerzen am grossen Baum: p = Farbe und Phase */
+    { F_LIGHT,       T_LIGHT,   SP_LIGHT0, 0, 562, 226 },
+    { F_LIGHT + 1,   T_LIGHT,   SP_LIGHT1, 1, 586, 224 },
+    { F_LIGHT + 2,   T_LIGHT,   SP_LIGHT2, 2, 572, 243 },
+    { F_LIGHT + 3,   T_LIGHT,   SP_LIGHT1, 1, 555, 252 },
+    { F_LIGHT + 4,   T_LIGHT,   SP_LIGHT0, 0, 593, 253 },
+    { F_LIGHT + 5,   T_LIGHT,   SP_LIGHT0, 0, 570, 273 },
+    { F_LIGHT + 6,   T_LIGHT,   SP_LIGHT2, 2, 596, 279 },
+    { F_LIGHT + 7,   T_LIGHT,   SP_LIGHT2, 2, 547, 281 },
+    { F_LIGHT + 8,   T_LIGHT,   SP_LIGHT1, 1, 580, 303 },
+    { F_LOGO,        T_STATIC,  SP_LOGO,   0, 152,   8 }
+};
+
+/***********************************************************************
+ *              Hilfen
+ ***********************************************************************/
+
+/* Zufallszahl 0 .. n-1 */
+static word
+Rnd(word n)
+{
+    sSeed = sSeed * 25173 + 13849;
+    return (word) (((dword) (sSeed >> 1) * n) >> 15);
+}
+
+/* Platz frei machen. Was noch auf dem Bildschirm steht (shown usw.),
+ * bleibt bekannt, damit RenderFigures es wegwischt. */
+static void
+ClearFig(Fig *f)
+{
+    f->type = T_FREE;
+    f->st = ST_LIVE;
+    f->t = 0;
+    f->x = f->y = f->vx = f->vy = f->p = f->q = 0;
+    f->spr = f->spr2 = SP_NONE;
+    f->dx2 = f->dy2 = 0;
+    f->clip = SH;
+}
+
+/* Freien Platz unter n Figuren ab first suchen und belegen; 0 = alles voll */
+static Fig *
+NewFig(word first, word n, byte type)
+{
+    Fig *f = fig + first;
+    while (n--) {
+        if (f->type == T_FREE) {
+            ClearFig(f);
+            f->type = type;
+            return f;
+        }
+        f++;
+    }
+    return 0;
+}
+
+/* Effekt aus n Bildern ab first an x, y (1/16, linke obere Ecke) */
+static void
+Effect(sword x, sword y, byte first, byte n)
+{
+    Fig *f = NewFig(F_EFFECT, F_BALL - F_EFFECT, T_EFFECT);
+    if (!f) return;
+    f->x = x;
+    f->y = y;
+    f->spr = first;
+    f->p = first;
+    f->q = n;
+}
+
+/* Punktzahl beim Ziel tx, ty (Bildpunkte) aufsteigen lassen */
+static void
+Label(sword tx, sword ty, sword value, Boolean seconds)
+{
+    Fig *f = NewFig(F_LABEL, F_FLAKE - F_LABEL, T_LABEL);
+    if (!f) return;
+    tx -= LABEL_W / 2;
+    ty -= 26;
+    if (tx < 0) tx = 0;
+    if (tx > SW - LABEL_W) tx = SW - LABEL_W;
+    if (ty < 0) ty = 0;
+    f->x = FIX(tx);
+    f->y = FIX(ty);
+    f->p = value;
+    f->q = seconds;
+}
+
+/* Mitteilung fuer gut eine Sekunde rechts in die Leiste */
+static void
+ShowMsg(optr text)
+{
+    sMsg = text;
+    sMsgT = 40;
+    sHudDirty |= HUD_MSG;
+}
+
+/***********************************************************************
+ *              Bestenliste (GEOS.INI: Platz1 bis Platz5)
+ ***********************************************************************/
+
+static char bestKey[] = "Platz0";       /* die Ziffer wird eingesetzt */
+
+static void
+ReadBest(void)
+{
+    word i, w;
+    for (i = 0; i < NUM_BEST; i++) {
+        bestKey[5] = (char) ('1' + i);
+        if (!InitFileReadInteger(INI_CAT, bestKey, &w)) sBest[i] = w;
+    }
+}
+
+static void
+WriteBest(void)
+{
+    word i;
+    for (i = 0; i < NUM_BEST; i++) {
+        bestKey[5] = (char) ('1' + i);
+        InitFileWriteInteger(INI_CAT, bestKey, sBest[i]);
+    }
+    InitFileCommit();
+}
+
+/* Punktzahl einsortieren; sPlace = Platz 1 bis 5 oder 0 */
+static void
+EnterBest(void)
+{
+    word i, k;
+
+    sPlace = 0;
+    if (!sScore) return;
+    for (i = 0; i < NUM_BEST; i++) {
+        if (sScore > sBest[i]) {
+            for (k = NUM_BEST - 1; k > i; k--) sBest[k] = sBest[k - 1];
+            sBest[i] = sScore;
+            sPlace = (byte) (i + 1);
+            WriteBest();
+            return;
+        }
+    }
+}
+
+/***********************************************************************
+ *              Spielablauf
+ ***********************************************************************/
+
+/* Neue Flocke oben, je groesser, desto schneller */
+static void
+NewFlake(Fig *f)
+{
+    word size = Rnd(3);
+    f->x = FIX(Rnd(SW));
+    f->y = FIX(-8);
+    f->p = SP_FLAKE0 + size;
+    f->vy = 22 + (sword) size * 18;     /* fuer zwei Schritte, s. MoveFlake */
+    f->vx = (sword) Rnd(16) - 4;        /* leichter Wind */
+}
+
+/* Beim Programmstart: Landschaft mit ihren festen Figuren bevoelkern */
+static void
+InitFigures(void)
+{
+    word         i;
+    const sword *s;
+    Fig         *f;
+
+    for (i = 0; i < NUM_FIG; i++) ClearFig(fig + i);
+    for (i = 0; i < sizeof(staticTab) / sizeof(staticTab[0]); i++) {
+        s = staticTab[i];
+        f = fig + s[0];
+        f->type = (byte) s[1];
+        f->spr = (byte) s[2];
+        f->p = s[3];
+        f->x = FIX(s[4]);
+        f->y = FIX(s[5]);
+        f->st = 0;                      /* Laterne aus, Schneemann ruhig */
+        if (f->type == T_SMOKE) {       /* p ist der Startpunkt im Aufstieg */
+            f->t = s[3];
+            f->p = s[4];
+            f->q = s[5];
+        }
+    }
+    for (f = fig + F_FLAKE; f < fig + F_LOGO; f++) {
+        f->type = T_FLAKE;
+        NewFlake(f);
+        f->y = FIX(Rnd(SH));
+    }
+}
+
+/* Titeltafel mit Schriftzug und Bestenliste; bricht ein Spiel ab */
+static void
+ShowTitle(void)
+{
+    sMode = M_TITLE;
+    fig[F_LOGO].spr = SP_LOGO;
+    sElapsed = 0;
+    sReload = 0;
+    sFull = TRUE;
+}
+
+static void
+NewGame(void)
+{
+    word i;
+
+    for (i = F_FAR; i < F_FLAKE; i++) {     /* Wichtel, Baelle, Effekte weg */
+        if (i < F_SNOWMAN || i >= F_EFFECT) ClearFig(fig + i);
+    }
+    fig[F_LOGO].spr = SP_NONE;
+    for (i = 0; i < 5; i++) fig[F_LANTERN + i].st = 0;
+    fig[F_SNOWMAN].st = 0;
+    sScore = sThrown = sHits = 0;
+    sSerie = sBestSerie = 0;
+    sElapsed = sReload = sMsgT = sLanBonus = 0;
+    sManUsed = FALSE;
+    sAmmo = NUM_BALLS;
+    sTimeLeft = ROUND;
+    sSpawn = 13;
+    sMode = M_PLAY;
+    sFull = TRUE;
+    Snd(SND_START);
+}
+
+static void
+GameOver(void)
+{
+    word i;
+
+    sMode = M_OVER;
+    sOverT = 0;
+    sReload = 0;
+    sMsgT = 0;
+    for (i = F_BALL; i < F_LABEL; i++) ClearFig(fig + i);
+    EnterBest();
+    sFull = TRUE;
+    Snd(sPlace == 1 ? SND_RECORD : SND_OVER);
+}
+
+static void
+TogglePause(void)
+{
+    if (sMode == M_PLAY) sMode = M_PAUSE;
+    else if (sMode == M_PAUSE) sMode = M_PLAY;
+    else return;
+    sLast = TimerGetCount();            /* die Pause zaehlt nicht als Spielzeit */
+    sFull = TRUE;
+}
+
+/* Klick, Leertaste oder Eingabe, waehrend eine Tafel zu sehen ist */
+static void
+GoOn(void)
+{
+    if (sMode == M_PAUSE) TogglePause();
+    else if (sMode == M_TITLE) NewGame();
+    else if (sMode == M_OVER && sOverT > 25) NewGame();     /* nicht aus Versehen */
+}
+
+/***********************************************************************
+ *              Werfen und nachfuellen
+ ***********************************************************************/
+
+static void
+StartReload(void)
+{
+    if (sMode != M_PLAY || sAmmo >= NUM_BALLS || sReload) return;
+    sReload = RELOAD_TIME;
+    ShowMsg(@StrFormen);
+}
+
+/* Schneeball zum Punkt x, y werfen; er kommt BALL_FLIGHT Schritte spaeter an */
+static void
+ThrowBall(sword x, sword y)
+{
+    Fig *f;
+
+    if (sReload || x < 0 || y < 0 || x >= SW) return;
+    if (!sAmmo) {
+        ShowMsg(@StrLeer);
+        Snd(SND_BALL);
+        return;
+    }
+    f = NewFig(F_BALL, F_LABEL - F_BALL, T_BALL);
+    if (!f) return;
+    f->p = x;
+    f->q = y;
+    sAmmo--;
+    sThrown++;
+    sHudDirty |= HUD_AMMO;
+    Snd(SND_THROW);
+}
+
+static void
+AddPoints(word n)
+{
+    sScore += n;
+    sHudDirty |= HUD_SCORE | HUD_MSG;
+}
+
+/* Liegt der Punkt x, y in der Figur? margin > 0: so viele Punkte daneben
+ * zaehlen noch, < 0: der Rand zaehlt nicht */
+static Boolean
+Inside(const Fig *f, sword x, sword y, sword margin)
+{
+    sword l, t, r, b;
+    if (!FigRect(f, &l, &t, &r, &b)) return FALSE;
+    return (x >= l - margin && x < r + margin && y >= t - margin && y < b + margin);
+}
+
+/* Treffer an Wichtel oder Eule */
+static void
+HitActor(Fig *f, sword x, sword y)
+{
+    word pts;
+
+    f->st = ST_HIT;
+    f->t = 0;
+    if (f->type == T_OWL) {
+        sSerie = 0;
+        sScore = (sScore > OWL_MINUS) ? sScore - OWL_MINUS : 0;
+        sHudDirty |= HUD_SCORE | HUD_MSG;
+        Label(x, y, -OWL_MINUS, FALSE);
+        Snd(SND_OWL);
+        return;
+    }
+    sHits++;
+    sSerie++;
+    if (sSerie > sBestSerie) sBestSerie = sSerie;
+    pts = pointTab[f->type];
+    if (sSerie >= SERIE_DBL) pts *= 2;
+    AddPoints(pts);
+    Label(x, y, pts, FALSE);
+
+    if (f->type == T_FLY || f->type == T_MINI) {
+        /* Ballon platzt; der Schirm-Wichtel hat ein hoeheres Bild */
+        Effect(f->x + FIX(f->dx2), f->y + FIX(f->dy2), SP_POP0, 2);
+        f->y -= FIX(f->type == T_FLY ? 31 : 16);
+        f->spr2 = SP_NONE;
+        Snd(SND_POP);
+    } else {
+        Snd(SND_HIT);
+    }
+}
+
+/* Schneemann: lueftet den Hut und schenkt beim ersten Mal 5 Sekunden */
+static void
+HitSnowman(Fig *f, sword x, sword y)
+{
+    f->st = 1;
+    f->t = 0;
+    if (sManUsed) {
+        Snd(SND_HIT);
+        return;
+    }
+    sManUsed = TRUE;
+    sTimeLeft += 5 * PER_SEC;
+    if (sTimeLeft > ROUND) sTimeLeft = ROUND;
+    sHudDirty |= HUD_TIME;
+    Label(x, y, 5, TRUE);
+    ShowMsg(@StrSchneemann);
+    Snd(SND_BONUS);
+}
+
+/* Laterne: brennt ab jetzt; alle fuenf zusammen geben einen Bonus */
+static void
+HitLantern(Fig *f, sword x, sword y)
+{
+    word i;
+
+    Snd(SND_BALL);
+    if (sLanBonus) return;              /* Lauflicht ist schon in Gang */
+    f->st = 1;
+    for (i = 0; i < 5; i++) {
+        if (!fig[F_LANTERN + i].st) return;
+    }
+    sLanBonus = 3 * PER_SEC;
+    AddPoints(LANTERN_PTS);
+    Label(x, y, LANTERN_PTS, FALSE);
+    ShowMsg(@StrLaternen);
+    Snd(SND_BONUS);
+}
+
+/* Schneeball ist am Ziel x, y: was trifft er? Von vorn nach hinten. */
+static void
+BallLands(sword x, sword y)
+{
+    Fig *f;
+
+    Effect(FIX(x - 16), FIX(y - 15), SP_SPLAT0, 3);
+    for (f = fig + F_SNOWMAN - 1; f >= fig + F_FAR; f--) {
+        if (f->type != T_FREE && f->st == ST_LIVE && Inside(f, x, y, 2)) {
+            HitActor(f, x, y);
+            return;
+        }
+    }
+    if (Inside(fig + F_SNOWMAN, x, y, -4)) {
+        HitSnowman(fig + F_SNOWMAN, x, y);
+        return;
+    }
+    for (f = fig + F_LANTERN; f < fig + F_LANTERN + 5; f++) {
+        if (Inside(f, x, y, 4)) {
+            HitLantern(f, x, y);
+            return;
+        }
+    }
+    if (sSerie) sHudDirty |= HUD_MSG;
+    sSerie = 0;                         /* daneben */
+}
+
+/***********************************************************************
+ *              Neue Wichtel
+ ***********************************************************************/
+
+static void
+Spawn(void)
+{
+    byte  type = spawnTab[Rnd(16)];
+    word  faster = sElapsed / 386;      /* 0 bis 6: es wird immer lebhafter */
+    sword speed = Rnd(5) + faster;
+    Boolean distant = (type == T_MINI || type == T_SKI);
+    Fig  *f, *g;
+    word  spot;
+
+    sSpawn = 33 + Rnd(13) - sElapsed / 135;
+    f = distant ? NewFig(F_FAR, F_NEAR - F_FAR, type)
+                : NewFig(F_NEAR, F_SNOWMAN - F_NEAR, type);
+    if (!f) return;
+
+    switch (type) {
+    case T_FLY:                         /* Muetze und Ballon zufaellig */
+        f->p = Rnd(3);
+        f->spr2 = (byte) (SP_BALN0 + Rnd(4));
+        f->dx2 = 14;
+        f->dy2 = -31;
+        f->q = FIX(32 + Rnd(76));
+        speed += 21;
+        break;
+    case T_MINI:
+        f->spr2 = (byte) (SP_MBAL0 + Rnd(4));
+        f->dx2 = 8;
+        f->dy2 = -18;
+        f->q = FIX(20 + Rnd(50));
+        speed += 15;
+        break;
+    case T_OWL:
+        f->q = FIX(4 + Rnd(100));
+        speed += 35;
+        break;
+    case T_SLED:                        /* von links den Hang hinunter */
+        f->x = FIX(-70);
+        f->vx = speed + 51;
+        return;
+    case T_SKI:                         /* von rechts */
+        f->x = FIX(SW);
+        f->vx = -(speed + 27);
+        return;
+    case T_PEEK:
+        spot = Rnd(NUM_SPOTS);
+        for (g = fig + F_NEAR; g < fig + F_SNOWMAN; g++) {
+            if (g != f && g->type == T_PEEK && g->p == (sword) spot) {
+                ClearFig(f);            /* Versteck ist besetzt */
+                return;
+            }
+        }
+        f->p = spot;
+        f->x = FIX(spotTab[spot][0] + (spot == SPOT_WALL ? Rnd(56) : 0));
+        f->clip = spotTab[spot][1];
+        f->q = FIX(spotTab[spot][1]);
+        f->y = f->q;
+        f->vx = 79 - sElapsed / 64;
+        return;
+    }
+    /* alles, was fliegt: von links oder rechts herein */
+    f->y = f->q;
+    if (Rnd(2)) {
+        f->x = FIX(-60);
+        f->vx = speed;
+    } else {
+        f->x = FIX(SW);
+        f->vx = -speed;
+    }
+}
+
+/***********************************************************************
+ *              Figuren bewegen (f->t ist schon weitergezaehlt)
+ ***********************************************************************/
+
+/* Seitwaerts; wer hinaus ist, macht seinen Platz frei */
+static void
+MoveX(Fig *f)
+{
+    f->x += f->vx;
+    if (f->x > FIX(SW + 1) || f->x < FIX(-90)) ClearFig(f);
+}
+
+/* Getroffen: am Regenschirm schaukelnd hinab bis auf die Hoehe ground */
+static void
+Float(Fig *f, sword ground, sword footX, sword footY)
+{
+    f->x += WAVE(f->t * 2) / 6;
+    f->y += 27;
+    if (f->y >= FIX(ground)) {          /* landet weich im Schnee */
+        sword x = f->x + FIX(footX), y = f->y + FIX(footY);
+        ClearFig(f);
+        Effect(x, y, SP_SPLAT0, 3);
+    }
+}
+
+static void
+MoveFly(Fig *f)
+{
+    word k = (f->t >> 3) & 3;           /* vier Phasen des Schaukelns */
+
+    if (f->type == T_FLY) {
+        if (f->st == ST_HIT) {
+            f->spr = (byte) (SP_FALL00 + f->p * 2 + ((f->t >> 3) & 1));
+            Float(f, 202, 6, 56);
+            return;
+        }
+        f->spr = (byte) (SP_FLY00 + f->p * 4 + k);
+        f->dx2 = 14 + (k == 1) - (k == 3);      /* Ballon schwankt mit */
+    } else {
+        if (f->st == ST_HIT) {
+            f->spr = (byte) (SP_MINIX0 + ((f->t >> 3) & 1));
+            Float(f, 130, -3, 22);
+            return;
+        }
+        f->spr = (byte) (SP_MINI0 + ((f->t >> 3) & 1));
+    }
+    f->y = f->q + WAVE(f->t);
+    MoveX(f);
+}
+
+/* Schlitten und Ski folgen dem Hang; getroffen rollen sie als Schneekugel */
+static void
+MoveSlope(Fig *f)
+{
+    if (f->type == T_SLED) {
+        f->y = FIX(230) + (sword) (((sdword) f->x * 15) >> 8);
+        if (f->st == ST_HIT) f->spr = (byte) (SP_ROLL0 + ((f->t >> 1) & 7));
+        else f->spr = (byte) (SP_SLED0 + ((f->t >> 2) & 3));
+    } else {
+        f->y = FIX(73) + (sword) (((sdword) (FIX(SW) - f->x) * 23) >> 8);
+        if (f->st == ST_HIT) {
+            f->y += FIX(10);            /* andersherum: rollt nach links */
+            f->spr = (byte) (SP_SROLL0 + 7 - ((f->t >> 1) & 7));
+        } else {
+            f->spr = (byte) (SP_SKI0 + ((f->t >> 3) & 1));
+        }
+    }
+    MoveX(f);
+}
+
+/* Versteck: 10 Schritte hoch, Zunge zeigen, 10 Schritte wieder weg */
+static void
+MovePeek(Fig *f)
+{
+    sword t = f->t;
+
+    if (f->st == ST_HIT) {
+        f->spr = SP_PEEKX;
+        if (t < 16) return;             /* erst staunen, dann abtauchen */
+        f->y += FIX(4);
+        if (f->y >= f->q) ClearFig(f);
+        return;
+    }
+    if (t < 14 || (t & 32)) f->spr = SP_PEEKA;
+    else f->spr = (t & 4) ? SP_PEEKB : SP_PEEKC;
+    if (t <= 10) {
+        f->y = f->q - FIX(t * 4);
+    } else if (t > f->vx) {
+        t -= f->vx;
+        if (t >= 10) ClearFig(f);
+        else f->y = f->q - FIX((10 - t) * 4);
+    }
+}
+
+static void
+MoveOwl(Fig *f)
+{
+    static const byte wing[4] = { SP_OWL0, SP_OWL1, SP_OWL2, SP_OWL1 };
+
+    if (f->st == ST_HIT) {
+        if (f->t < 16) {                /* zittert vor Schreck */
+            f->spr = SP_OWL3;
+            f->x += (f->t & 1) ? FIX(2) : FIX(-2);
+            return;
+        }
+        f->q -= 18;                     /* und zieht beleidigt nach oben ab */
+        if (f->q < FIX(-60)) {
+            ClearFig(f);
+            return;
+        }
+    }
+    f->spr = wing[(f->t >> 2) & 3];
+    f->y = f->q + WAVE(f->t);
+    MoveX(f);
+}
+
+/* Bilder nacheinander, je drei Schritte */
+static void
+MoveEffect(Fig *f)
+{
+    word k = f->t / 3;
+    if ((sword) k >= f->q) ClearFig(f);
+    else f->spr = (byte) (f->p + k);
+}
+
+/* Schneeball: von unten in der Mitte im Bogen zum Ziel. Er wird dabei
+ * kleiner, als floege er ins Bild hinein. */
+static void
+MoveBall(Fig *f)
+{
+    sword t = f->t, x, y, half;
+
+    if (t >= BALL_FLIGHT) {
+        x = f->p;
+        y = f->q;
+        ClearFig(f);
+        BallLands(x, y);
+        return;
+    }
+    f->spr = (byte) (SP_BALL0 + t / 2);
+    half = sprSize[f->spr][0] / 2;
+    x = SW / 2 + (f->p - SW / 2) * t / BALL_FLIGHT;
+    y = SH + (f->q - SH) * t / BALL_FLIGHT;
+    y -= t * (BALL_FLIGHT - t);         /* Wurfbogen */
+    f->x = FIX(x - half);
+    f->y = FIX(y - half);
+}
+
+static void
+MoveLabel(Fig *f)
+{
+    f->y -= 12;
+    if (f->t > 26) ClearFig(f);
+}
+
+/* Flocken bewegen sich nur bei jedem zweiten Schritt, abwechselnd die
+ * geraden und die ungeraden Plaetze: Das halbiert den Zeichenaufwand. */
+static void
+MoveFlake(Fig *f)
+{
+    if (!(sOpts & OPT_SNOW)) {
+        f->spr = SP_NONE;
+        return;
+    }
+    if (((word) (f - fig) + sClock) & 1) return;
+    f->y += f->vy;
+    f->x += f->vx + WAVE(f->t) / 3;
+    if (f->y > FIX(SH) || f->x > FIX(SW) || f->x < FIX(-8)) NewFlake(f);
+    f->spr = (byte) f->p;
+}
+
+/* Stern: alle vier Sekunden kurz aufblitzen; Phase p */
+static void
+MoveTwinkle(Fig *f)
+{
+    static const byte pic[5] = { SP_TWK0, SP_TWK1, SP_TWK2, SP_TWK1, SP_TWK0 };
+    word k = ((sClock + f->p) & 127) >> 2;
+    f->spr = (k < 5) ? pic[k] : SP_NONE;
+}
+
+/* Rauchwoelkchen: steigt 90 Schritte, wird groesser, der Wind nimmt es mit.
+ * p, q = Schornstein (Mitte, Oberkante) in Bildpunkten */
+static void
+MoveSmoke(Fig *f)
+{
+    if (f->t >= 90) f->t = 0;
+    if (f->t % 3) return;               /* langsam: jeder dritte Schritt reicht */
+    f->spr = (byte) (SP_PUFF0 + f->t / 30);
+    f->x = FIX(f->p - (sword) sprSize[f->spr][0] / 2) + f->t * f->t / 48
+           + WAVE(f->t * 2) / 2;
+    f->y = FIX(f->q - (sword) sprSize[f->spr][1] / 2) - f->t * 6;
+}
+
+/* Laterne: st = brennt. Bonus und Titel: Lauflicht */
+static void
+MoveLantern(Fig *f)
+{
+    word on = f->st;
+    if (sLanBonus) on = ((sClock >> 3) + f->p) & 1;
+    else if (sMode == M_TITLE) on = (((sClock >> 4) + f->p) % 3) == 0;
+    f->spr = on ? SP_LAN1 : SP_LAN0;
+}
+
+/* Schneemann: Hut lueften, sonst blinzeln und ab und zu winken */
+static void
+MoveSnowman(Fig *f)
+{
+    word k = sClock & 255;
+
+    if (f->st) {
+        f->spr = SP_MAN2;
+        if (f->t > 27) f->st = 0;
+        return;
+    }
+    if (k >= 190 && k < 246) f->spr = ((k >> 3) & 1) ? SP_MAN3 : SP_MAN0;
+    else f->spr = ((k & 127) < 5) ? SP_MAN1 : SP_MAN0;
+}
+
+/* Kerze: jede dritte ist gerade dunkel, das wandert */
+static void
+MoveLight(Fig *f)
+{
+    if (((sClock >> 4) + f->p) % 3 == 0) f->spr = SP_LIGHT3;
+    else f->spr = (byte) (SP_LIGHT0 + f->p);
+}
+
+/* Weihnachtsschlitten: im Schnitt alle 40 Sekunden einmal, ganz hinten */
+static void
+MoveSleigh(void)
+{
+    Fig *f = fig + F_SLEIGH;
+
+    if (f->type == T_FREE) {
+        if (Rnd(1200)) return;
+        ClearFig(f);
+        f->type = T_SLEIGH;
+        f->x = FIX(-88);
+        f->q = FIX(8 + Rnd(40));
+        f->vx = 26;
+    }
+    f->t++;
+    f->spr = (byte) (SP_SLEIGH0 + ((f->t >> 2) & 1));
+    f->y = f->q + WAVE(f->t);
+    MoveX(f);
+}
+
+/***********************************************************************
+ *              Step
+ ***********************************************************************
+ * ZWECK:       Alles um einen Schritt (1/30 Sekunde) weiterrechnen.
+ * AUFGERUFEN:  MSG_WF_TICK, nicht in der Pause
+ ***********************************************************************/
+static void
+Step(void)
+{
+    Fig *f;
+    word i;
+
+    sClock++;
+    for (f = fig; f < fig + NUM_FIG; f++) {
+        if (f->type == T_FREE || f->type == T_SLEIGH) continue;
+        f->t++;
+        switch (f->type) {
+        case T_FLY:
+        case T_MINI:    MoveFly(f); break;
+        case T_SLED:
+        case T_SKI:     MoveSlope(f); break;
+        case T_PEEK:    MovePeek(f); break;
+        case T_OWL:     MoveOwl(f); break;
+        case T_EFFECT:  MoveEffect(f); break;
+        case T_BALL:    MoveBall(f); break;
+        case T_LABEL:   MoveLabel(f); break;
+        case T_FLAKE:   MoveFlake(f); break;
+        case T_TWINKLE: MoveTwinkle(f); break;
+        case T_SMOKE:   MoveSmoke(f); break;
+        case T_LANTERN: MoveLantern(f); break;
+        case T_SNOWMAN: MoveSnowman(f); break;
+        case T_LIGHT:   MoveLight(f); break;
+        }
+    }
+    MoveSleigh();
+
+    if (sMsgT && --sMsgT == 0) sHudDirty |= HUD_MSG;
+    if (sLanBonus && --sLanBonus == 0) {        /* Laternen gehen wieder aus */
+        for (i = 0; i < 5; i++) fig[F_LANTERN + i].st = 0;
+    }
+    if (sSpawn) sSpawn--;
+    else Spawn();
+
+    if (sMode != M_PLAY) {
+        if (sOverT < 1000) sOverT++;
+        return;
+    }
+    sElapsed++;
+    if (sElapsed > ROUND) sElapsed = ROUND;     /* mehr Tempo gibt es nicht */
+
+    /* ein Schneeball nach dem anderen, bis der Vorrat voll ist */
+    if (sReload && --sReload == 0) {
+        sAmmo++;
+        sHudDirty |= HUD_AMMO;
+        Snd(SND_BALL);
+        if (sAmmo < NUM_BALLS) sReload = RELOAD_TIME;
+    }
+    sTimeLeft--;
+    if (sTimeLeft % 10 == 0) sHudDirty |= HUD_TIME;
+    if (!sTimeLeft) GameOver();
+}
+
+#pragma code_seg()

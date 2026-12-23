@@ -1,0 +1,101 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Wichtelwurf 1.0 fuer FreeGEOS
+ *  DATEI:     wklang.goh  -  Klaenge ueber die Sound-Bibliothek
+ *
+ *  Das Spielfeld (UI-Thread) ruft Snd(SND_...) auf; das schickt eine
+ *  Nachricht an den Prozess, der die Klaenge angemeldet hat und spielt.
+ *
+ ***********************************************************************/
+
+/* Eine Notenfolge besteht aus Befehlen: Instrument waehlen, Ton an,
+ * DeltaTick(n) = n Takte warten, Ton aus. NOTE fasst einen Ton zusammen. */
+#define INSTR(i)    ChangeEnvelope(0, i, IT_STANDARD_TABLE)
+#define NOTE(f, n)  VoiceOn(0, f, DYNAMIC_F), DeltaTick(n), VoiceOff(0)
+#define SONG_END    General(GE_END_OF_SONG)
+
+static const word sndThrow[] = {            /* Wurf: kurzer Wischer abwaerts */
+    INSTR(IP_LEAD_SQUARE), NOTE(MIDDLE_F, 2), NOTE(MIDDLE_C, 2), SONG_END
+};
+static const word sndBall[] = {             /* Schneeball geformt */
+    INSTR(IP_WOODBLOCK), NOTE(MIDDLE_G, 3), SONG_END
+};
+static const word sndHit[] = {
+    INSTR(IP_TINKLE_BELL), NOTE(HIGH_C, 3), NOTE(HIGH_G, 5), SONG_END
+};
+static const word sndPop[] = {
+    INSTR(IP_WOODBLOCK), NOTE(HIGH_G, 2), NOTE(HIGH_C, 2),
+    INSTR(IP_TINKLE_BELL), NOTE(HIGH_E, 5), SONG_END
+};
+static const word sndOwl[] = {              /* "Uhu" */
+    INSTR(IP_LEAD_SQUARE), NOTE(MIDDLE_A, 6), NOTE(MIDDLE_E, 12), SONG_END
+};
+static const word sndBonus[] = {
+    INSTR(IP_TINKLE_BELL), NOTE(MIDDLE_G, 4), NOTE(MIDDLE_B, 4),
+    NOTE(HIGH_D, 4), NOTE(HIGH_G, 12), SONG_END
+};
+static const word sndStart[] = {
+    INSTR(IP_TINKLE_BELL), NOTE(MIDDLE_C, 6), NOTE(MIDDLE_G, 6),
+    NOTE(MIDDLE_E, 6), NOTE(HIGH_C, 14), SONG_END
+};
+static const word sndOver[] = {
+    INSTR(IP_TINKLE_BELL), NOTE(MIDDLE_G, 9), NOTE(MIDDLE_F, 9),
+    NOTE(MIDDLE_D, 9), NOTE(MIDDLE_C, 20), SONG_END
+};
+static const word sndRecord[] = {
+    INSTR(IP_TINKLE_BELL), NOTE(MIDDLE_G, 6), NOTE(MIDDLE_G, 3),
+    NOTE(MIDDLE_B, 6), NOTE(HIGH_D, 6), NOTE(MIDDLE_B, 6),
+    NOTE(HIGH_G, 20), SONG_END
+};
+
+/* Reihenfolge wie SND_... */
+static const word * const sndTab[NUM_SND] = {
+    sndThrow, sndBall, sndHit, sndPop, sndOwl, sndBonus, sndStart, sndOver,
+    sndRecord
+};
+static MemHandle hSnd[NUM_SND];             /* NullHandle = bleibt stumm */
+
+/* Klaenge anmelden (Prozess-Thread, beim Start) */
+static void
+SoundInit(void)
+{
+    word i;
+    for (i = 0; i < NUM_SND; i++) {
+        if (SoundAllocMusic(sndTab[i], 1, &hSnd[i]) != SOUND_ERROR_NO_ERRORS) {
+            hSnd[i] = NullHandle;
+        }
+    }
+}
+
+/* Klaenge anhalten und freigeben (Prozess-Thread, beim Ende) */
+static void
+SoundExit(void)
+{
+    word i;
+    for (i = 0; i < NUM_SND; i++) {
+        if (hSnd[i]) {
+            SoundStopMusic(hSnd[i]);
+            SoundFreeMusic(hSnd[i]);
+            hSnd[i] = NullHandle;
+        }
+    }
+}
+
+/* Klang spielen; ein noch laufender wird abgebrochen (eine Stimme) */
+static void
+PlaySound(word snd)
+{
+    word i;
+    if (!hSnd[snd]) return;
+    for (i = 0; i < NUM_SND; i++) {
+        if (hSnd[i]) SoundStopMusic(hSnd[i]);
+    }
+    SoundPlayMusic(hSnd[snd], SP_GAME, 8, EOSF_UNLOCK);
+}
+
+/* Vom Spielfeld aus: Klang beim Prozess bestellen */
+static void
+Snd(word snd)
+{
+    if (sOpts & OPT_SOUND) @send process::MSG_WP_SOUND(snd);
+}

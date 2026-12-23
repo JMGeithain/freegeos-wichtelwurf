@@ -1,0 +1,698 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Wichtelwurf 1.0 fuer FreeGEOS
+ *  DATEI:     wland.goh  -  Farben und die Landschaft
+ *
+ *  Das Bergdorf ist kein fertiges Bild, sondern wird mit gewoehnlichen
+ *  GEOS-Grafikbefehlen gemalt (GrFillPolygon, GrFillEllipse ...), von
+ *  hinten nach vorn: Himmel, Berge, Huegel, Haeuser, Rodelbahn,
+ *  Verstecke. wbild.goh ruft DrawLandscape einmal beim Start auf und
+ *  bewahrt das Ergebnis als Bitmap auf.
+ *
+ *  Die Koordinaten stammen aus der GeoWorks-1-Fassung. Deren Himmel war
+ *  oben 20 Punkte hoeher; LAND_Y schiebt alles entsprechend nach oben.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("LandCode")
+
+#define LAND_Y      20
+
+/***********************************************************************
+ *              Farben
+ ***********************************************************************/
+
+/* Farbnamen: Index in colTab */
+#define CL_BLACK    0
+#define CL_WHITE    1
+#define CL_NIGHT    2           /* Himmel ganz oben */
+#define CL_DUSK     3           /* ... Mitte */
+#define CL_ROSE     4           /* ... am Horizont */
+#define CL_MOON     5
+#define CL_CRATER   6
+#define CL_ROCK     7           /* Berg im Licht */
+#define CL_ROCKD    8           /* ... im Schatten */
+#define CL_SHADE    9           /* Schatten im Schnee */
+#define CL_EDGE     10          /* Linien im Schnee */
+#define CL_WOOD     11
+#define CL_WOODD    12          /* Fugen im Holz */
+#define CL_STONE    13          /* graues Haus */
+#define CL_STONED   14
+#define CL_ROOF     15
+#define CL_BRICK    16
+#define CL_MORTAR   17
+#define CL_GLASS    18          /* erleuchtetes Fenster */
+#define CL_GLOW     19          /* Lichtschein auf dem Schnee */
+#define CL_SHUTTER  20
+#define CL_DOOR     21
+#define CL_FIR      22
+#define CL_FIRD     23
+#define CL_GIFT     24
+#define CL_GIFTD    25
+#define CL_BOW      26
+#define CL_GOLD     27
+#define CL_BAR      28          /* Leiste und Tafel: GEOS-Grau */
+#define CL_BARD     29          /* ... Schattenkante */
+#define CL_TITLE    30          /* ... Kopfzeile der Tafel */
+#define CL_ACCENT   31          /* ... hervorgehobener Text */
+#define CL_TIMEOK   32
+#define CL_TIMELOW  33
+#define NUM_CL      34
+
+/* Farbe im 16-Farben-Satz (GEOS-Index), dann Rot, Gruen, Blau */
+static const byte colTab[NUM_CL][4] = {
+    { C_BLACK,         0,   0,   0 },
+    { C_WHITE,       255, 255, 255 },
+    { C_BLUE,         16,  20,  74 },
+    { C_LIGHT_BLUE,   74,  84, 168 },
+    { C_LIGHT_CYAN,  242, 190, 196 },
+    { C_YELLOW,      255, 246, 206 },
+    { C_LIGHT_GRAY,  236, 218, 164 },
+    { C_LIGHT_BLUE,  134, 146, 206 },
+    { C_BLUE,         82,  90, 158 },
+    { C_LIGHT_CYAN,  196, 216, 246 },
+    { C_LIGHT_CYAN,  168, 194, 234 },
+    { C_BROWN,       156,  98,  52 },
+    { C_BLACK,       106,  62,  32 },
+    { C_LIGHT_GRAY,  206, 200, 196 },
+    { C_DARK_GRAY,   158, 150, 150 },
+    { C_BROWN,       112,  62,  36 },
+    { C_RED,         176,  62,  48 },
+    { C_LIGHT_GRAY,  214, 190, 178 },
+    { C_YELLOW,      255, 222, 104 },
+    { C_YELLOW,      255, 240, 200 },
+    { C_GREEN,        44, 136,  72 },
+    { C_LIGHT_RED,   206,  54,  48 },
+    { C_GREEN,        46, 124,  84 },
+    { C_CYAN,         34,  96,  78 },
+    { C_LIGHT_GREEN, 104, 200, 112 },
+    { C_GREEN,        52, 146,  76 },
+    { C_LIGHT_RED,   228,  60,  60 },
+    { C_YELLOW,      255, 208,  72 },
+    { C_LIGHT_GRAY,  170, 170, 170 },
+    { C_DARK_GRAY,    85,  85,  85 },
+    { C_BLUE,         36,  52, 122 },
+    { C_RED,         168,  24,  32 },
+    { C_LIGHT_GREEN,  84, 188,  84 },
+    { C_LIGHT_RED,   226,  70,  56 }
+};
+
+/* Flaechenfarbe setzen */
+static void
+Area(word c)
+{
+    const byte *p = colTab[c];
+    if (sRgb) GrSetAreaColor(curGs, CF_RGB, p[1], p[2], p[3]);
+    else GrSetAreaColor(curGs, CF_INDEX, p[0], 0, 0);
+}
+
+/* Linienfarbe und -breite setzen */
+static void
+Pen(word c, word width)
+{
+    const byte *p = colTab[c];
+    if (sRgb) GrSetLineColor(curGs, CF_RGB, p[1], p[2], p[3]);
+    else GrSetLineColor(curGs, CF_INDEX, p[0], 0, 0);
+    GrSetLineWidth(curGs, MakeWWFixed(width));
+}
+
+/* Farbe k/n des Weges von a nach b als Flaechenfarbe: fuer Verlaeufe.
+ * Mit 16 Farben gibt es keine Zwischentoene, dort springt sie in der
+ * Mitte um. */
+static void
+AreaMix(word a, word b, word k, word n)
+{
+    const byte *p = colTab[a], *q = colTab[b];
+    word        i;
+    byte        c[4];
+
+    if (!sRgb) {
+        Area(k * 2 < n ? a : b);
+        return;
+    }
+    for (i = 1; i < 4; i++) {
+        c[i] = (byte) ((sword) p[i] +
+                       (sword) ((sdword) ((sword) q[i] - (sword) p[i]) * k / n));
+    }
+    GrSetAreaColor(curGs, CF_RGB, c[1], c[2], c[3]);
+}
+
+/***********************************************************************
+ *              Kleine Helfer
+ ***********************************************************************/
+
+/* Vieleck fuellen; pts = x, y, x, y ... mit n Ecken, um dx, dy versetzt */
+#define MAX_PTS     16
+static void
+Poly(const sword *pts, word n, sword dx, sword dy)
+{
+    Point p[MAX_PTS];
+    word  i;
+
+    for (i = 0; i < n; i++) {
+        p[i].P_x = *pts++ + dx;
+        p[i].P_y = *pts++ + dy;
+    }
+    GrFillPolygon(curGs, ODD_EVEN, p, n);
+}
+
+/* Linienzug durch n Punkte in der Farbe von Pen */
+static void
+Lines(const sword *pts, word n)
+{
+    word i;
+    for (i = 1; i < n; i++, pts += 2) {
+        GrDrawLine(curGs, pts[0], pts[1], pts[2], pts[3]);
+    }
+}
+
+/* Kreis oder Ellipse um x, y */
+static void
+Oval(sword x, sword y, sword rx, sword ry)
+{
+    GrFillEllipse(curGs, x - rx, y - ry, x + rx, y + ry);
+}
+
+/***********************************************************************
+ *              Himmel und Berge
+ ***********************************************************************/
+
+/* Sterne: x, y */
+static const word starTab[][2] = {
+    { 24, 30}, { 58, 62}, { 92, 34}, {118, 78}, {142, 26}, {176, 60},
+    {204, 36}, {232, 24}, {262, 50}, {288, 32}, {322, 66}, {348, 28},
+    {372, 52}, {404, 34}, {436, 58}, {462, 26}, {484, 74}, {586, 34},
+    {606, 70}, { 40, 96}, {158,104}, {308, 98}, {446,102}, {610,108},
+    { 74,116}, {338,112}, {500,112}, { 12, 74}, {278, 80}, {420, 84}
+};
+
+/* Verlauf von Nachtblau ueber Violett zu Rosa am Horizont, in Streifen
+ * von zwei Punkten; die Zwischentoene rastert GEOS selbst (CMT_DITHER). */
+static void
+SkyRGB(void)
+{
+    sword y;
+
+    GrSetAreaColorMap(curGs, CMT_DITHER);
+    for (y = LAND_Y; y < 240; y += 2) {
+        if (y < 110) AreaMix(CL_NIGHT, CL_DUSK, y - LAND_Y, 110 - LAND_Y);
+        else if (y < 190) AreaMix(CL_DUSK, CL_ROSE, y - 110, 80);
+        GrFillRect(curGs, 0, y, SW, y + 2);
+    }
+    GrSetAreaColorMap(curGs, CMT_CLOSEST);
+}
+
+/* Derselbe Himmel in 16 Farben: Blau, Hellblau, Hellcyan. Dazwischen wird
+ * die naechste Farbe mit einem GEOS-Fuellraster darueber gelegt. */
+static void
+Sky16(void)
+{
+    static const struct {
+        sword y;                /* Streifen von hier bis zum naechsten */
+        byte  under, over;      /* Grundfarbe, Farbe des Rasters */
+        byte  mask;             /* wie viel davon deckt */
+    } band[] = {
+        {  20, C_BLUE,       C_BLUE,       SDM_100 },
+        {  84, C_BLUE,       C_LIGHT_BLUE, SDM_25 },
+        { 102, C_BLUE,       C_LIGHT_BLUE, SDM_50 },
+        { 120, C_BLUE,       C_LIGHT_BLUE, SDM_75 },
+        { 136, C_LIGHT_BLUE, C_LIGHT_BLUE, SDM_100 },
+        { 150, C_LIGHT_BLUE, C_LIGHT_CYAN, SDM_25 },
+        { 162, C_LIGHT_BLUE, C_LIGHT_CYAN, SDM_50 },
+        { 174, C_LIGHT_BLUE, C_LIGHT_CYAN, SDM_75 },
+        { 240, 0, 0, 0 }
+    };
+    word i;
+
+    for (i = 0; band[i].mask; i++) {
+        GrSetAreaColor(curGs, CF_INDEX, band[i].under, 0, 0);
+        GrFillRect(curGs, 0, band[i].y, SW, band[i + 1].y);
+        GrSetAreaColor(curGs, CF_INDEX, band[i].over, 0, 0);
+        GrSetAreaMaskSys(curGs, band[i].mask);
+        GrFillRect(curGs, 0, band[i].y, SW, band[i + 1].y);
+        GrSetAreaMaskSys(curGs, SDM_100);
+    }
+}
+
+/* Himmel mit Sternen und Mond */
+static void
+DrawSky(void)
+{
+    word  i;
+
+    if (sRgb) SkyRGB(); else Sky16();
+
+    /* Sterne: jeder dritte etwas groesser */
+    for (i = 0; i < sizeof(starTab) / sizeof(starTab[0]); i++) {
+        sword x = starTab[i][0], s = (i % 3 == 0) ? 2 : 1;
+        Area((i & 1) ? CL_WHITE : CL_MOON);
+        GrFillRect(curGs, x, starTab[i][1], x + s, starTab[i][1] + s);
+    }
+
+    /* Mond mit Hof; der Hof ist nur mit vielen Farben weich */
+    if (sRgb) {
+        for (i = 0; i < 6; i++) {
+            GrSetAreaColor(curGs, CF_RGB, (byte) (40 + i * 11), (byte) (44 + i * 12),
+                           (byte) (104 + i * 10));
+            Oval(532, 54, 33 - i, 33 - i);
+        }
+    } else {
+        Area(CL_DUSK);
+        Oval(532, 54, 31, 31);
+    }
+    Area(CL_MOON);
+    Oval(532, 54, 25, 25);
+    Area(CL_CRATER);
+    Oval(522, 46, 5, 4);
+    Oval(539, 61, 6, 5);
+    Oval(523, 63, 3, 2);
+    Oval(541, 43, 3, 3);
+    Area(CL_WHITE);
+    Oval(530, 53, 4, 3);
+}
+
+/* Ein Berg mit Gipfel bei px, py; wl und wr = Breite nach links, rechts.
+ * z ist die Hoehe, alle Ecken sind Anteile davon. */
+static void
+Mountain(sword px, sword py, sword wl, sword wr)
+{
+    sword p[24];
+    sword z = 236 - py;             /* der Fuss liegt hinter den Huegeln */
+    word  i;
+
+    /* Lichtseite links; unten im Dunst heller */
+    p[0] = px - wl;           p[1] = 236;
+    p[2] = px - wl * 11 / 20; p[3] = py + z * 13 / 25;
+    p[4] = px - wl * 2 / 5;   p[5] = py + z * 9 / 20;
+    p[6] = px;                p[7] = py;
+    p[8] = px + wr * 7 / 20;  p[9] = py + z * 2 / 5;
+    p[10] = px + wr / 2;      p[11] = py + z * 11 / 25;
+    p[12] = px + wr;          p[13] = 236;
+    Area(CL_ROCK);
+    Poly(p, 7, 0, 0);
+    /* Schattenseite rechts */
+    p[0] = px;                p[1] = py;
+    p[2] = px + wr * 7 / 20;  p[3] = py + z * 2 / 5;
+    p[4] = px + wr / 2;       p[5] = py + z * 11 / 25;
+    p[6] = px + wr;           p[7] = 236;
+    p[8] = px + wr / 5;       p[9] = 236;
+    p[10] = px + 8;           p[11] = py + z * 11 / 20;
+    p[12] = px + 15;          p[13] = py + z * 9 / 25;
+    Area(CL_ROCKD);
+    Poly(p, 7, 0, 0);
+    /* ein paar Grate auf der Lichtseite */
+    Pen(CL_ROCKD, 1);
+    for (i = 0; i < 3; i++) {
+        sword x = px - wl / 4 - (sword) i * wl / 7, y = py + z / 2 + (sword) i * z / 9;
+        GrDrawLine(curGs, x, y, x - wl / 12, y + z / 7);
+    }
+    /* Schneehaube, rechts beschattet */
+    p[0] = px;                p[1] = py;
+    p[2] = px - wl * 3 / 10;  p[3] = py + z * 17 / 50;
+    p[4] = px - wl / 5;       p[5] = py + z * 31 / 100;
+    p[6] = px - wl * 13 / 100; p[7] = py + z * 21 / 50;
+    p[8] = px - 3;            p[9] = py + z * 3 / 10;
+    p[10] = px + 8;           p[11] = py + z * 2 / 5;
+    p[12] = px + 15;          p[13] = py + z / 4;
+    p[14] = px + wr * 3 / 10; p[15] = py + z * 9 / 25;
+    Area(CL_WHITE);
+    Poly(p, 8, 0, 0);
+    p[2] = px + 4;            p[3] = py + z / 5;
+    p[4] = px + 10;           p[5] = py + z * 17 / 50;
+    p[6] = px + 15;           p[7] = py + z / 4;
+    p[8] = px + wr * 3 / 10;  p[9] = py + z * 9 / 25;
+    Area(CL_SHADE);
+    Poly(p, 5, 0, 0);
+}
+
+/***********************************************************************
+ *              Schnee und Baeume
+ ***********************************************************************/
+
+/* Ein Schneefeld: dieselbe Form 12-mal, jedes Mal 3 Punkte tiefer und
+ * etwas heller. So liegt unter der Kante ein weicher blauer Schatten. */
+static void
+SnowField(const sword *pts, word n)
+{
+    word i;
+    if (!sRgb) {
+        Area(CL_WHITE);
+        Poly(pts, n, 0, 0);
+        Pen(CL_EDGE, 1);
+        Lines(pts, n - 2);          /* ohne die beiden unteren Ecken */
+        return;
+    }
+    GrSetAreaColorMap(curGs, CMT_DITHER);
+    for (i = 0; i <= 12; i++) {
+        AreaMix(CL_SHADE, CL_WHITE, i, 12);
+        Poly(pts, n, 0, (sword) i * 3);
+    }
+    GrSetAreaColorMap(curGs, CMT_CLOSEST);
+}
+
+/* Kleine Tanne in der Ferne: x, y = Fuss, h = Hoehe */
+static void
+FarTree(sword x, sword y, sword h, Boolean dark)
+{
+    sword p[6], t, w;
+    word  i;
+
+    Area(CL_WOODD);
+    GrFillRect(curGs, x - 1, y - 3, x + 1, y + 1);
+    for (i = 0; i < 3; i++) {
+        t = y - h + (sword) i * h * 13 / 50;
+        w = h * (sword) (16 + 9 * i) / 100;
+        p[0] = x;     p[1] = t;
+        p[2] = x + w; p[3] = t + h * 11 / 25;
+        p[4] = x - w; p[5] = t + h * 11 / 25;
+        Area(dark ? CL_FIRD : CL_FIR);
+        Poly(p, 3, 0, 0);
+        p[2] = x + w / 2;     p[3] = t + h / 5;
+        p[4] = x - w * 3 / 5; p[5] = t + h * 6 / 25;
+        Area(CL_WHITE);
+        Poly(p, 3, 0, 0);
+    }
+}
+
+static const word treeTab[][3] = {
+    { 18,207,26}, { 34,212,34}, { 52,205,26}, {268,186,28}, {284,189,36},
+    {302,184,28}, {520,176,26}, {536,181,34}, {610,178,34}, {592,172,26},
+    { 86,190,18}, {344,172,18}, {356,174,22}, {470,160,18}
+};
+
+/***********************************************************************
+ *              Haeuser
+ ***********************************************************************/
+
+/* Schornstein: x = Mitte, y = Oberkante. Hier schauen Wichtel heraus. */
+static void
+Chimney(sword x, sword y)
+{
+    sword i, j, s;
+
+    Area(CL_BLACK);
+    GrFillRect(curGs, x - 14, y, x + 14, y + 44);
+    Area(CL_BRICK);
+    GrFillRect(curGs, x - 13, y + 1, x + 13, y + 44);
+    Area(CL_MORTAR);
+    for (j = 0; j < 5; j++) {
+        GrFillRect(curGs, x - 13, y + 8 + j * 7, x + 13, y + 9 + j * 7);
+        s = (j & 1) * 4;                    /* Steine versetzt */
+        for (i = 0; i < 3; i++) {
+            GrFillRect(curGs, x - 10 + i * 9 + s, y + 2 + j * 7,
+                       x - 9 + i * 9 + s, y + 8 + j * 7);
+        }
+    }
+    Area(CL_BLACK);                         /* Deckplatte */
+    GrFillRect(curGs, x - 17, y, x + 17, y + 6);
+    Area(CL_STONE);
+    GrFillRect(curGs, x - 16, y + 1, x + 16, y + 5);
+}
+
+/* Fenster mit Laeden und Schnee auf dem Sims; x, y = linke obere Ecke */
+static void
+Window(sword x, sword y)
+{
+    Area(CL_BLACK);
+    GrFillRect(curGs, x - 7, y, x + 25, y + 18);
+    Area(CL_SHUTTER);
+    GrFillRect(curGs, x - 6, y + 1, x - 1, y + 17);
+    GrFillRect(curGs, x + 19, y + 1, x + 24, y + 17);
+    Area(CL_GLASS);
+    GrFillRect(curGs, x, y, x + 18, y + 18);
+    Area(CL_WHITE);                         /* Lichtfleck */
+    GrFillRect(curGs, x + 2, y + 2, x + 7, y + 7);
+    Area(CL_WOODD);                         /* Fensterkreuz */
+    GrFillRect(curGs, x + 8, y, x + 10, y + 18);
+    GrFillRect(curGs, x, y + 8, x + 18, y + 10);
+    Area(CL_WHITE);
+    GrFillRoundRect(curGs, x - 3, y + 17, x + 22, y + 21, 3);
+}
+
+/* Haus: x, y = Wand links oben, w, h = Groesse der Wand, rh = Dachhoehe */
+static void
+House(sword x, sword y, sword w, sword h, word wall, word seam, sword rh,
+      sword win1, sword win2, sword door)
+{
+    sword p[24];
+    word  i;
+
+    /* Wand mit Balkenfugen */
+    Area(CL_BLACK);
+    GrFillRect(curGs, x - 1, y - 1, x + w + 1, y + h);
+    Area(wall);
+    GrFillRect(curGs, x, y, x + w, y + h);
+    Area(seam);
+    for (i = 1; i < 6; i++) {
+        sword yy = y + (sword) i * h / 6;
+        GrFillRect(curGs, x, yy, x + w, yy + 1);
+    }
+    /* Dach: dunkle Kante, darauf eine dicke Schneedecke mit Zapfen */
+    p[0] = x - 13;     p[1] = y + 4;
+    p[2] = x + 15;     p[3] = y - rh;
+    p[4] = x + w - 15; p[5] = y - rh;
+    p[6] = x + w + 13; p[7] = y + 4;
+    Area(CL_ROOF);
+    Poly(p, 4, 0, 0);
+    p[0] = x - 15;           p[1] = y - 2;
+    p[2] = x + 13;           p[3] = y - rh - 6;
+    p[4] = x + w - 13;       p[5] = y - rh - 6;
+    p[6] = x + w + 15;       p[7] = y - 2;
+    p[8] = x + w + 9;        p[9] = y + 3;
+    p[10] = x + w - 8;       p[11] = y - 2;
+    p[12] = x + w * 18 / 25; p[13] = y + 4;
+    p[14] = x + w / 2;       p[15] = y - 2;
+    p[16] = x + w * 3 / 10;  p[17] = y + 4;
+    p[18] = x + w * 3 / 25;  p[19] = y - 2;
+    p[20] = x - 8;           p[21] = y + 4;
+    Area(CL_WHITE);
+    Poly(p, 11, 0, 0);
+    p[22] = p[0];            p[23] = p[1];
+    Pen(CL_EDGE, 1);
+    Lines(p, 12);
+    if (sRgb) {                             /* unterer Rand im Schatten */
+        Area(CL_SHADE);
+        p[0] = x - 13;     p[1] = y - 3;
+        p[2] = x - 4;      p[3] = y - 13;
+        p[4] = x + w + 4;  p[5] = y - 13;
+        p[6] = x + w + 13; p[7] = y - 3;
+        Poly(p, 4, 0, 0);
+        AreaMix(CL_SHADE, CL_WHITE, 1, 2);
+        p[0] = x - 4;      p[1] = y - 12;
+        p[2] = x + 2;      p[3] = y - 19;
+        p[4] = x + w - 2;  p[5] = y - 19;
+        p[6] = x + w + 4;  p[7] = y - 12;
+        Poly(p, 4, 0, 0);
+    }
+    Pen(CL_EDGE, 1);
+    GrDrawLine(curGs, x + 20, y - rh + 4, x + w * 9 / 20, y - rh + 4);
+    /* Eiszapfen */
+    for (i = 0; i < 7; i++) {
+        sword xx = x + 6 + (sword) i * (w - 12) / 6;
+        p[0] = xx - 1; p[1] = y;
+        p[2] = xx + 2; p[3] = y;
+        p[4] = xx;     p[5] = y + 5 + (i % 3) * 2;
+        Area((i & 1) ? CL_WHITE : CL_SHADE);
+        Poly(p, 3, 0, 0);
+    }
+    Window(win1, y + 12);
+    Window(win2, y + 12);
+    /* Tuer mit Kranz */
+    Area(CL_BLACK);
+    GrFillRoundRect(curGs, door, y + h - 34, door + 20, y + h + 6, 8);
+    Area(CL_DOOR);
+    GrFillRoundRect(curGs, door + 1, y + h - 33, door + 19, y + h + 6, 8);
+    Area(CL_SHUTTER);
+    Oval(door + 10, y + h - 21, 6, 6);
+    Area(CL_DOOR);
+    Oval(door + 10, y + h - 21, 3, 3);
+    Area(CL_BOW);
+    GrFillRect(curGs, door + 8, y + h - 17, door + 12, y + h - 14);
+    Area(CL_GOLD);
+    Oval(door + 16, y + h - 12, 2, 2);
+    /* Schneewehe vor der Wand */
+    Area(CL_WHITE);
+    GrFillRect(curGs, x - 2, y + h - 1, x + w + 2, y + h + 5);
+    Oval(x + w / 4, y + h + 2, w * 7 / 20, 5);
+    Oval(x + w * 3 / 4, y + h + 2, w * 7 / 20, 5);
+    Pen(CL_EDGE, 1);
+    GrDrawLine(curGs, x + 6, y + h + 5, x + w * 3 / 10, y + h + 6);
+}
+
+/***********************************************************************
+ *              Lichterseil und Verstecke
+ ***********************************************************************/
+
+/* Zwei Masten mit durchhaengendem Seil; die Laternen daran sind Figuren */
+static void
+Rope(void)
+{
+    sword x = 246, y = 200, x2, y2;
+    word  i;
+
+    for (i = 0; i < 2; i++) {
+        sword m = i ? 362 : 246;
+        Area(CL_BLACK);
+        GrFillRect(curGs, m - 2, 196, m + 2, 272);
+        Area(CL_WOOD);
+        GrFillRect(curGs, m - 1, 197, m + 1, 272);
+        Area(CL_WHITE);
+        GrFillRoundRect(curGs, m - 5, 192, m + 5, 198, 3);
+    }
+    Pen(CL_BLACK, 1);
+    for (i = 1; i <= 20; i++) {             /* Parabel aus 20 Stuecken */
+        x2 = 246 + (sword) i * 29 / 5;
+        y2 = 200 + (sword) (i * (20 - i)) * 4 / 25;
+        GrDrawLine(curGs, x, y, x2, y2);
+        x = x2;
+        y = y2;
+    }
+}
+
+/* Fass links; Oberkante y = 244 */
+static void
+Barrel(void)
+{
+    sword i;
+
+    Area(CL_SHADE);
+    Oval(40, 277, 23, 5);
+    Area(CL_BLACK);
+    GrFillRoundRect(curGs, 22, 243, 58, 279, 8);
+    Area(CL_WOOD);
+    GrFillRoundRect(curGs, 23, 244, 57, 278, 8);
+    Area(CL_WOODD);
+    for (i = 30; i < 56; i += 7) GrFillRect(curGs, i, 247, i + 1, 276);
+    for (i = 251; i < 270; i += 17) {       /* zwei Eisenreifen */
+        Area(CL_BARD);
+        GrFillRect(curGs, 23, i, 57, i + 4);
+        Area(CL_BAR);
+        GrFillRect(curGs, 23, i, 57, i + 2);
+    }
+    Area(CL_BLACK);
+    GrFillRect(curGs, 22, 243, 58, 246);
+    Area(CL_GOLD);
+    GrFillRect(curGs, 23, 244, 57, 245);
+}
+
+/* Schneemauer in der Mitte: drei Reihen Schneebloecke, Oberkante 262 */
+static void
+SnowWall(void)
+{
+    sword i, j, l, r, y;
+
+    for (j = 0; j < 3; j++) {
+        y = 262 + j * 10;
+        for (i = 0; i < 7; i++) {
+            l = 265 + i * 17 - (j == 1 ? 8 : 0);    /* mittlere Reihe versetzt */
+            r = l + 17;
+            if (l < 265) l = 265;
+            if (r > 367) r = 367;
+            if (r - l < 4) continue;
+            Area(CL_ROCK);
+            GrFillRect(curGs, l, y, r, y + 10);
+            Area(CL_WHITE);
+            GrFillRect(curGs, l + 1, y + 1, r - 1, y + 9);
+            Area(CL_SHADE);
+            GrFillRect(curGs, l + 3, y + 7, r - 1, y + 9);
+        }
+    }
+}
+
+/* Geschenk rechts, Oberkante 252 */
+static void
+Gift(void)
+{
+    Area(CL_BLACK);
+    GrFillRect(curGs, 497, 252, 543, 288);
+    Area(CL_GIFT);
+    GrFillRect(curGs, 498, 253, 542, 287);
+    Area(CL_GIFTD);
+    GrFillRect(curGs, 498, 253, 542, 259);          /* Deckel */
+    GrFillRect(curGs, 536, 259, 542, 287);          /* Schattenseite */
+    Area(CL_BOW);
+    GrFillRect(curGs, 515, 253, 525, 287);
+    GrFillRect(curGs, 498, 269, 542, 275);
+    Area(CL_WHITE);
+    GrFillRect(curGs, 517, 253, 519, 287);
+    Oval(520, 289, 26, 4);
+}
+
+/***********************************************************************
+ *              Alles zusammen
+ ***********************************************************************/
+
+/* Horizontlinien: x, y ... und zum Schluss die beiden unteren Ecken */
+static const sword hillFar[] = {
+    0,182, 90,172, 200,164, 330,156, 450,144, 560,132, 624,126, 624,300, 0,300
+};
+static const sword hillVillage[] = {
+    0,232, 120,222, 260,228, 400,232, 520,224, 624,216, 624,364, 0,364
+};
+static const sword hillSled[] = {
+    0,276, 160,274, 330,284, 500,298, 624,304, 624,364, 0,364
+};
+/* Skispuren und Rillen im Schnee: x1, y1, x2, y2 */
+static const sword trackTab[][4] = {
+    {20,200,80,196}, {250,180,340,176}, {500,160,570,156}, {540,190,610,186},
+    {90,350,140,352}, {210,334,246,336}, {360,352,420,354}, {470,326,500,328},
+    {20,326,54,328}, {430,346,454,348}, {560,240,600,238}
+};
+
+/***********************************************************************
+ *              DrawLandscape
+ ***********************************************************************
+ * ZWECK:       Die ganze Landschaft (SW x SH) nach curGs malen.
+ * AUFGERUFEN:  BufInit (in die Hintergrund-Bitmap); wenn dafuer der
+ *              Speicher fehlt, PaintScene direkt
+ ***********************************************************************/
+static void
+DrawLandscape(void)
+{
+    word i;
+
+    GrSaveState(curGs);
+    GrApplyTranslation(curGs, 0, MakeWWFixed(-LAND_Y));
+
+    DrawSky();
+    Mountain(70, 84, 120, 110);
+    Mountain(395, 72, 120, 130);
+    Mountain(225, 56, 130, 130);
+    Mountain(580, 92, 110, 110);
+
+    SnowField(hillFar, 9);
+    for (i = 0; i < sizeof(treeTab) / sizeof(treeTab[0]); i++) {
+        FarTree(treeTab[i][0], treeTab[i][1], treeTab[i][2], i & 1);
+    }
+
+    SnowField(hillVillage, 8);
+    Chimney(150, 166);
+    House(98, 222, 112, 52, CL_WOOD, CL_WOODD, 34, 116, 172, 142);
+    Chimney(447, 160);
+    House(372, 224, 104, 48, CL_STONE, CL_STONED, 30, 388, 442, 415);
+    Rope();
+
+    SnowField(hillSled, 7);
+    if (sRgb) {                             /* Lichtschein der Fenster */
+        Area(CL_GLOW);
+        Oval(125, 291, 20, 5);
+        Oval(181, 292, 20, 5);
+        Oval(397, 296, 20, 5);
+        Oval(451, 301, 20, 5);
+    }
+    Pen(CL_EDGE, 2);                        /* Spuren der Rodelbahn */
+    GrDrawLine(curGs, 0, 298, SW, 334);
+    GrDrawLine(curGs, 0, 305, SW, 341);
+    Pen(CL_EDGE, 1);
+    for (i = 0; i < sizeof(trackTab) / sizeof(trackTab[0]); i++) {
+        GrDrawLine(curGs, trackTab[i][0], trackTab[i][1],
+                   trackTab[i][2], trackTab[i][3]);
+    }
+    Barrel();
+    SnowWall();
+    Gift();
+
+    GrRestoreState(curGs);
+}
+
+#pragma code_seg()

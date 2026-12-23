@@ -1,0 +1,846 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Wichtelwurf 1.0 fuer FreeGEOS
+ *  DATEI:     wichtel.goc  -  Hauptdatei: Klassen, Oberflaeche, Nachrichten
+ *
+ *  Freche Wichtel necken ein verschneites Bergdorf: Sie schweben an
+ *  Ballons vorbei, sausen auf Schlitten und Ski den Hang hinunter und
+ *  strecken aus Verstecken die Zunge heraus. Der Spieler wirft 90
+ *  Sekunden lang mit Schneebaellen zurueck.
+ *
+ *  FreeGEOS-Fassung von Wichtelwurf fuer GeoWorks 1.
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *  2026 (c) Johannes Moeller, Syhra
+ *
+ ***********************************************************************/
+
+/* So liest sich das Programm:
+ *   wichtel.goc   diese Datei: Klassen, Menues, Dialoge, globaler Zustand,
+ *                 ganz unten die Nachrichten (@method)
+ *   wsprite.goh   alle beweglichen Bilder (erzeugt, nicht lesen)
+ *   wland.goh     die Landschaft, gemalt mit GEOS-Grafikbefehlen
+ *   wbild.goh     Figuren, Anzeigeleiste und Tafel zeichnen, ohne Flackern
+ *   wlogik.goh    die Spielregeln: Wichtel erscheinen, bewegen sich, Treffer
+ *   wklang.goh    die Klaenge
+ *   wicon.goh, wlogo.goh   Programmsymbol und Logo
+ *
+ * Ablauf: Ein Zeitgeber schickt dem Spielfeld WField 30-mal je Sekunde
+ * MSG_WF_TICK. Dort rechnet Step() (wlogik.goh) alle Figuren einen
+ * Schritt weiter, danach zeichnet RenderFigures() (wbild.goh) nur die
+ * Stellen neu, an denen sich etwas geaendert hat. Maus, Tasten, Menues
+ * und Knoepfe aendern nur den Zustand; zu sehen ist es beim naechsten Tick.
+ *
+ * Alles Sichtbare vor der Landschaft ist eine "Figur" (struct Fig) in der
+ * Liste fig[]. Ihre Reihenfolge ist zugleich hinten -> vorn.
+ */
+
+@include <stdapp.goh>
+@include <Objects/helpCC.goh>
+#include <timer.h>
+#include <string.h>
+#include <input.h>
+#include <initfile.h>
+#include <sound.h>
+#include <vm.h>
+#include <file.h>
+
+/***********************************************************************
+ *              Konstanten
+ ***********************************************************************/
+
+#define HELP_FILE   "Wichtelwurf Hilfe"     /* USERDATA\HELP */
+#define INI_CAT     "Wichtelwurf"           /* Abschnitt in GEOS.INI */
+
+/* Aufteilung der Ansicht in Bildpunkten. Zusammen mit Menue und
+ * Knopfleiste passt das Fenster auf VGA 640 x 480. */
+#define SW          624         /* Landschaft: Breite, Hoehe */
+#define SH          344
+#define HUD_H       28          /* Anzeigeleiste darunter */
+#define VIEW_W      SW
+#define VIEW_H      (SH + HUD_H)
+
+/* Tafel (Titel, Pause, Ergebnis) mitten in der Landschaft */
+#define PX0         152
+#define PY0         84
+#define PX1         472
+#define PY1         306
+
+/* Zeit: ein Schritt dauert 2 Ticks der GEOS-Uhr (60 je Sekunde) */
+#define STEP_TICKS  2
+#define PER_SEC     30
+#define ROUND       (90 * PER_SEC)          /* Spieldauer: 90 Sekunden */
+#define MAX_CATCHUP 5           /* langsamer Rechner: so viele Schritte je
+                                 * Bild nachholen, darueber laeuft es langsamer */
+
+/* Spielregeln */
+#define NUM_BALLS   6           /* Schneebaelle im Vorrat */
+#define BALL_FLIGHT 10          /* Flugzeit eines Balls in Schritten */
+#define RELOAD_TIME 5           /* Schritte, bis ein neuer Ball geformt ist */
+#define SERIE_DBL   5           /* ab diesem Treffer in Folge zaehlt es doppelt */
+#define NUM_BEST    5           /* Plaetze in der Bestenliste */
+
+/* Spielzustand (sMode) */
+#define M_TITLE     0           /* Titeltafel, das Dorf lebt schon */
+#define M_PLAY      1
+#define M_OVER      2           /* Zeit um, Ergebnistafel */
+#define M_PAUSE     3
+
+/* Optionen: Bits von WOptList und sOpts */
+#define OPT_SOUND   1
+#define OPT_SNOW    2
+
+/* Farben: Kennungen von WColorList; auch erster Index von sprTab */
+#define COL_16      0
+#define COL_RGB     1
+
+/* Klaenge, Index in sndTab (wklang.goh) */
+#define SND_THROW   0
+#define SND_BALL    1           /* neuer Schneeball, Laterne */
+#define SND_HIT     2
+#define SND_POP     3           /* Ballon platzt */
+#define SND_OWL     4
+#define SND_BONUS   5
+#define SND_START   6
+#define SND_OVER    7
+#define SND_RECORD  8
+#define NUM_SND     9
+
+/***********************************************************************
+ *              Klassen
+ ***********************************************************************/
+
+/* Prozess: Start, Ende und die Klaenge */
+@class WProcessClass, GenProcessClass;
+    @message void MSG_WP_SOUND(word snd);   /* Klang SND_... spielen */
+@endc;
+
+/* Inhalt der Ansicht: gibt Tasten an das Spielfeld weiter */
+@class WContentClass, VisContentClass;
+@endc;
+
+/* Das Spielfeld. Alle Menuepunkte und Knoepfe schicken ihre Nachricht
+ * hierher; Handler ganz unten in dieser Datei. */
+@class WFieldClass, VisClass;
+    @message void MSG_WF_TICK();            /* vom Zeitgeber */
+    @message Boolean MSG_WF_KEY(word character);
+    @message void MSG_WF_NEW();             /* neues Spiel */
+    @message void MSG_WF_PAUSE();           /* Pause / weiter */
+    @message void MSG_WF_RELOAD();          /* Schneebaelle formen */
+    @message void MSG_WF_BEST();            /* Bestenliste zeigen */
+    @message void MSG_WF_CLEAR_BEST();      /* Bestenliste loeschen */
+    @message void MSG_WF_FOCUS_LOST();      /* anderes Fenster ist vorn */
+    @message (GEN_BOOLEAN_GROUP_APPLY_MSG) MSG_WF_SET_OPTIONS;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_WF_SET_COLORS;
+@endc;
+
+/* neverSaved: Der Prozess-Zustand wird nicht in eine Datei gesichert */
+@classdecl WProcessClass, neverSaved;
+@classdecl WContentClass;
+@classdecl WFieldClass;
+
+/***********************************************************************
+ *              Programm, Symbol, Texte
+ ***********************************************************************/
+
+@start AppResource;
+
+@object GenApplicationClass WApp = {
+    GI_visMoniker = list { @WTextMoniker, @WLargeIconMoniker,
+                           @WSmallIconMoniker, @WTinyIconMoniker,
+                           @WMiniIconMoniker };
+    GI_comp = @WPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @WPrimary;
+    ATTR_GEN_HELP_FILE = HELP_FILE;
+}
+
+@visMoniker WTextMoniker = "Wichtelwurf";
+
+@end AppResource;
+
+@start ICONRESOURCE, data;
+@include "wicon.goh"
+@include "wlogo.goh"
+@end ICONRESOURCE;
+
+/* Alle Texte im Spielfeld - im ResEdit uebersetzbar. Umlaute im
+ * GEOS-Zeichensatz als Oktalzahl: \212 = ae, \232 = oe, \237 = ue. */
+@start StringsUI, data;
+
+/* Anzeigeleiste */
+@chunk char StrPunkte[]    = "Punkte";
+@chunk char StrZeit[]      = "Zeit";
+@chunk char StrSerie[]     = "Serie ";
+@chunk char StrDoppelt[]   = ": doppelt!";
+@chunk char StrFormen[]    = "Neue Schneeb\212lle \311";
+@chunk char StrLeer[]      = "Leertaste: nachf\237llen";
+@chunk char StrSchneemann[] = "Danke! 5 Sekunden mehr";
+@chunk char StrLaternen[]  = "Alle Laternen: +100!";
+/* Titeltafel */
+@chunk char StrTitel1[]    = "Freche Wichtel necken das Dorf.";
+@chunk char StrTitel2[]    = "Wirf mit Schneeb\212llen zur\237ck!";
+@chunk char StrTitel3[]    = "Klick: werfen    Leertaste: nachf\237llen";
+@chunk char StrTitel4[]    = "Ab f\237nf Treffern in Folge: doppelt!";
+@chunk char StrBeste[]     = "Bestenliste";
+@chunk char StrNiemand[]   = "noch niemand";
+@chunk char StrLos[]       = "Klick startet das Spiel";
+/* Pause */
+@chunk char StrPause[]     = "Pause";
+@chunk char StrWeiter[]    = "Die Wichtel w\212rmen sich kurz auf.";
+@chunk char StrWeiter2[]   = "Klick oder P: weiter";
+/* Ergebnis */
+@chunk char StrZeitUm[]    = "Die Zeit ist um!";
+@chunk char StrPunkteZ[]   = "Punkte: ";
+@chunk char StrTreffer[]   = "Treffer: ";
+@chunk char StrMit[]       = " mit ";
+@chunk char StrBaelle[]    = " Schneeb\212llen";
+@chunk char StrBesteSerie[] = "Beste Serie: ";
+@chunk char StrRekord[]    = "Neuer Rekord!";
+@chunk char StrPlatz[]     = "Platz ";
+@chunk char StrPlatz2[]    = " in der Bestenliste";
+@chunk char StrNochmal[]   = "Klick: noch einmal";
+/* Raenge nach Punkten (Grenzen siehe rankLimit in wbild.goh) */
+@chunk char StrRang0[]     = "Rang: Schneeflocke";
+@chunk char StrRang1[]     = "Rang: Schneeball-Lehrling";
+@chunk char StrRang2[]     = "Rang: Dorfwache";
+@chunk char StrRang3[]     = "Rang: Wichtelb\212ndiger";
+@chunk char StrRang4[]     = "Rang: Schneek\232nig";
+
+@end StringsUI;
+
+/* Bilder samt Nummern SP_... und den Tabellen sprTab und sprSize */
+@include "wsprite.goh"
+
+/***********************************************************************
+ *              Hauptfenster
+ ***********************************************************************/
+
+@start Interface;
+
+@object GenPrimaryClass WPrimary = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @WFileMenu, @WGameMenu, @WOptMenu, @WView, @WToolbar,
+              @WAboutDialog, @WClearDialog;
+    HINT_SIZE_WINDOW_AS_DESIRED;
+    HINT_DISPLAY_NOT_RESIZABLE;
+    ATTR_GEN_DISPLAY_NOT_MAXIMIZABLE;
+    HINT_CENTER_WINDOW;
+    ATTR_GEN_HELP_CONTEXT = "TOC";
+}
+
+/* ---------- Datei (Beenden fuegt die UI selbst an) ---------- */
+
+@object GenInteractionClass WFileMenu = {
+    GI_comp = @WInfoTrigger;
+    GII_visibility = GIV_POPUP;
+    ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_FILE_MENU);
+}
+@object GenTriggerClass WInfoTrigger = {
+    GI_visMoniker = 'I', "Info \237ber Wichtelwurf";
+    GTI_destination = @WAboutDialog;
+    GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
+
+/* Info-Fenster wie bei Rechner, Metronom und GeoSand */
+@object GenInteractionClass WAboutDialog = {
+    GI_visMoniker = "Info \237ber Wichtelwurf";
+    GI_comp = @WAboutLine1, @WAboutLine2, @WAboutLogoGlyph,
+              @WAboutLine4, @WAboutLine5, @WAboutOK;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+    HINT_MINIMUM_SIZE = { SST_PIXELS | 230, 0, 0 };     /* ganzer Titel */
+}
+@object GenGlyphClass WAboutLine1 = { GI_visMoniker = "Wichtelwurf"; }
+@object GenGlyphClass WAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass WAboutLogoGlyph = { GI_visMoniker = list { @WAboutLogo }; }
+@object GenGlyphClass WAboutLine4 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
+@object GenGlyphClass WAboutLine5 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }
+/* VMO_CANCEL: auch Esc schliesst das Fenster */
+@object GenTriggerClass WAboutOK = {
+    GI_visMoniker = @VMO_CANCEL, "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+
+/* ---------- Spiel ---------- */
+
+@object GenInteractionClass WGameMenu = {
+    GI_visMoniker = 'S', "Spiel";
+    GI_comp = @WNewTrigger, @WPauseTrigger, @WReloadTrigger, @WBestTrigger;
+    GII_visibility = GIV_POPUP;
+}
+@object GenTriggerClass WNewTrigger = {
+    GI_visMoniker = 'N', "Neues Spiel (N)";
+    GTI_destination = @WField;  GTI_actionMsg = MSG_WF_NEW;
+}
+@object GenTriggerClass WPauseTrigger = {
+    GI_visMoniker = 'P', "Pause / Weiter (P)";
+    GTI_destination = @WField;  GTI_actionMsg = MSG_WF_PAUSE;
+}
+@object GenTriggerClass WReloadTrigger = {
+    GI_visMoniker = 'f', "Nachf\237llen (Leertaste)";
+    GTI_destination = @WField;  GTI_actionMsg = MSG_WF_RELOAD;
+}
+@object GenTriggerClass WBestTrigger = {
+    GI_visMoniker = 'B', "Bestenliste zeigen";
+    GTI_destination = @WField;  GTI_actionMsg = MSG_WF_BEST;
+}
+
+/* ---------- Optionen ---------- */
+
+@object GenInteractionClass WOptMenu = {
+    GI_visMoniker = 'O', "Optionen";
+    GI_comp = @WOptList, @WColorGroup, @WClearTrigger;
+    GII_visibility = GIV_POPUP;
+}
+@object GenBooleanGroupClass WOptList = {
+    GI_comp = @WOptSound, @WOptSnow;
+    GBGI_selectedBooleans = OPT_SOUND | OPT_SNOW;
+    GBGI_destination = @WField;
+    GBGI_applyMsg = MSG_WF_SET_OPTIONS;
+}
+@object GenBooleanClass WOptSound = {
+    GI_visMoniker = 'T', "T\232ne";
+    GBI_identifier = OPT_SOUND;
+}
+@object GenBooleanClass WOptSnow = {
+    GI_visMoniker = 'S', "Schneefall";
+    GBI_identifier = OPT_SNOW;
+}
+
+/* Bildersatz; beim ersten Start passend zum Bildschirm gewaehlt */
+@object GenInteractionClass WColorGroup = {
+    GI_comp = @WColorList;
+    GII_visibility = GIV_SUB_GROUP;
+}
+@object GenItemGroupClass WColorList = {
+    GI_comp = @WCol16, @WColRGB;
+    GIGI_selection = COL_RGB;
+    GIGI_destination = @WField;
+    GIGI_applyMsg = MSG_WF_SET_COLORS;
+}
+@object GenItemClass WCol16 = {
+    GI_visMoniker = '1', "16 Farben";
+    GII_identifier = COL_16;
+}
+@object GenItemClass WColRGB = {
+    GI_visMoniker = 'V', "Viele Farben (RGB)";
+    GII_identifier = COL_RGB;
+}
+@object GenTriggerClass WClearTrigger = {
+    GI_visMoniker = 'l', "Bestenliste l\232schen";  /* "..." haengt GEOS an */
+    GTI_destination = @WClearDialog;
+    GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
+
+/* Rueckfrage; "Abbrechen" fuegt GEOS bei GIT_COMMAND selbst an */
+@object GenInteractionClass WClearDialog = {
+    GI_visMoniker = "Bestenliste l\232schen";
+    GI_comp = @WClearText, @WClearYes;
+    GII_type = GIT_COMMAND;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
+}
+@object GenGlyphClass WClearText = {
+    GI_visMoniker = "Alle f\237nf Ergebnisse der Bestenliste l\232schen?";
+}
+@object GenTriggerClass WClearYes = {
+    GI_visMoniker = "L\232schen";
+    GTI_destination = @WField;  GTI_actionMsg = MSG_WF_CLEAR_BEST;
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+}
+
+/* ---------- Spielfeld und Knopfleiste ---------- */
+
+/* Feste Groesse, keine Bildlaufleisten; alle Tasten gehen an WContent */
+@object GenViewClass WView = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GVI_content = @WContent;
+    GVI_attrs = @default | GVA_FOCUSABLE | GVA_SEND_ALL_KBD_CHARS;
+    GVI_horizAttrs = @default | GVDA_NO_LARGER_THAN_CONTENT
+                              | GVDA_NO_SMALLER_THAN_CONTENT;
+    GVI_vertAttrs  = @default | GVDA_NO_LARGER_THAN_CONTENT
+                              | GVDA_NO_SMALLER_THAN_CONTENT;
+    GVI_color = { C_LIGHT_GRAY, 0, 0, 0 };
+    HINT_FIXED_SIZE = { SST_PIXELS | VIEW_W, SST_PIXELS | VIEW_H, 0 };
+    HINT_DEFAULT_FOCUS;
+    HINT_DEFAULT_TARGET;
+}
+
+@object GenInteractionClass WToolbar = {
+    GI_comp = @WBNew, @WBPause, @WBReload;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY;
+}
+@object GenTriggerClass WBNew = {
+    GI_visMoniker = "Neues Spiel";
+    GTI_destination = @WField;  GTI_actionMsg = MSG_WF_NEW;
+}
+@object GenTriggerClass WBPause = {
+    GI_visMoniker = "Pause / Weiter";
+    GTI_destination = @WField;  GTI_actionMsg = MSG_WF_PAUSE;
+}
+@object GenTriggerClass WBReload = {
+    GI_visMoniker = "Schneeb\212lle nachf\237llen";
+    GTI_destination = @WField;  GTI_actionMsg = MSG_WF_RELOAD;
+}
+
+@end Interface;
+
+/* Inhalt der Ansicht mit dem Spielfeld als einzigem Kind */
+@start Content;
+
+@object WContentClass WContent = {
+    VCI_comp = @WField;
+}
+@object WFieldClass WField = {
+}
+
+@end Content;
+
+/***********************************************************************
+ *              Globaler Zustand
+ ***********************************************************************/
+
+/* Eine Figur: alles, was sich vor der Landschaft bewegt oder veraendert.
+ * Orte in 1/16 Bildpunkt (FIX), damit auch langsame Bewegung glatt laeuft. */
+typedef struct {
+    byte    type;               /* T_..., 0 = Platz ist frei */
+    byte    st;                 /* ST_...; bei Laternen: 1 = brennt */
+    word    t;                  /* Schritte seit dem letzten Zustand */
+    sword   x, y;               /* linke obere Ecke des Bildes, 1/16 Punkt */
+    sword   vx, vy;             /* Tempo je Schritt, 1/16 Punkt */
+    sword   p, q;               /* je nach Art, siehe wlogik.goh */
+    byte    spr;                /* Bild SP_... oder SP_NONE */
+    byte    spr2;               /* zweites Bild (Ballon) oder SP_NONE */
+    sbyte   dx2, dy2;           /* ... und wo es zum ersten liegt */
+    sword   clip;               /* darunter unsichtbar (hinter dem Versteck) */
+    /* So steht die Figur gerade auf dem Bildschirm: */
+    Boolean shown;
+    byte    oSpr, oSpr2;
+    sword   ol, ot, or, ob;     /* Rechteck, rechts/unten ausschliesslich */
+} Fig;
+
+#define FIX(v)      ((sword) ((v) * 16))    /* Punkte -> 1/16 */
+#define PIX(v)      ((sword) ((v) >> 4))    /* 1/16 -> Punkte */
+#define SP_NONE     0xff
+
+/* Arten von Figuren (type) */
+#define T_FREE      0
+#define T_FLY       1           /* Wichtel am Ballon */
+#define T_MINI      2           /* ... weit weg */
+#define T_SLED      3           /* ... auf dem Schlitten */
+#define T_SKI       4           /* ... auf Ski, weit weg */
+#define T_PEEK      5           /* ... schaut aus einem Versteck */
+#define T_OWL       6           /* Eilpost-Eule: nicht treffen! */
+#define T_EFFECT    7           /* Schneespritzer, platzender Ballon */
+#define T_BALL      8           /* Schneeball im Flug */
+#define T_LABEL     9           /* aufsteigende Punktzahl */
+#define T_FLAKE     10          /* Schneeflocke */
+#define T_TWINKLE   11          /* funkelnder Stern */
+#define T_SMOKE     12          /* Rauch aus einem Schornstein */
+#define T_LANTERN   13
+#define T_SNOWMAN   14
+#define T_LIGHT     15          /* Kerze am Weihnachtsbaum */
+#define T_SLEIGH    16          /* fliegt selten am Mond vorbei */
+#define T_STATIC    17          /* steht nur da (Baeume, Schriftzug) */
+
+/* Zustand eines Wichtels (st) */
+#define ST_LIVE     1
+#define ST_HIT      2
+
+/* Plaetze in fig[], von hinten nach vorn */
+#define F_TWINKLE   0           /* 5 Sterne */
+#define F_SLEIGH    5
+#define F_SMOKE     6           /* 3 Woelkchen je Schornstein */
+#define F_LANTERN   12          /* 5 */
+#define F_FAR       17          /* 3: Wichtel in der Ferne */
+#define F_NEAR      20          /* 6: Wichtel und Eule */
+#define F_SNOWMAN   26
+#define F_TREES     27          /* 2 Tannen, davor der Stern */
+#define F_LIGHT     30          /* 9 Kerzen */
+#define F_EFFECT    39          /* 6 */
+#define F_BALL      45          /* 4 */
+#define F_LABEL     49          /* 4 */
+#define F_FLAKE     53          /* 16 */
+#define F_LOGO      69
+#define NUM_FIG     70
+
+static Fig     fig[NUM_FIG];
+
+/* Stand des Spiels */
+static byte    sMode = M_TITLE;
+static word    sScore, sThrown, sHits;
+static word    sSerie, sBestSerie;      /* Treffer in Folge, laengste Folge */
+static word    sTimeLeft = ROUND;       /* Schritte bis zum Ende */
+static word    sElapsed;                /* Schritte seit Beginn: macht schneller */
+static word    sAmmo = NUM_BALLS;
+static word    sReload;                 /* Schritte bis zum naechsten Ball, 0 = aus */
+static word    sSpawn = 30;             /* Schritte bis zum naechsten Wichtel */
+static word    sOverT;                  /* Schritte seit Spielende */
+static word    sLanBonus;               /* so lange laeuft das Lauflicht noch */
+static Boolean sManUsed;                /* Schneemann hat schon Zeit geschenkt */
+static word    sClock;                  /* laeuft immer: Takt fuer Animationen */
+static word    sSeed = 24126;           /* Zufall, siehe Rnd */
+
+/* Mitteilung rechts in der Leiste */
+static optr    sMsg;
+static word    sMsgT;                   /* so viele Schritte noch */
+
+/* Bestenliste (absteigend) und der eben erreichte Platz, 0 = keiner */
+static word    sBest[NUM_BEST];
+static byte    sPlace;
+
+/* Einstellungen */
+static byte    sOpts = OPT_SOUND | OPT_SNOW;
+static byte    sRgb = COL_RGB;          /* COL_...: Bildersatz und Farben */
+static byte    sDispClass = DC_COLOR_4; /* Art des Bildschirms (DC_...) */
+
+/* Zeitgeber */
+static TimerHandle sTimer;
+static word    sTimerId;
+static Boolean sTimerOn;
+static dword   sLast;                   /* TimerGetCount beim letzten Tick */
+static word    sAcc;                    /* noch nicht verbrauchte Ticks */
+
+/* Zeichnen */
+static GStateHandle curGs;              /* hierhin malen alle Funktionen */
+static sword   orgX, orgY;              /* Ecke des Spielfelds im Fenster */
+static Boolean sOpen;                   /* Fenster ist zu sehen */
+static Boolean sFull;                   /* beim naechsten Tick alles neu */
+static byte    sHudDirty;               /* HUD_...: Teile der Leiste neu */
+
+/* Teile der Anzeigeleiste */
+#define HUD_SCORE   1
+#define HUD_TIME    2
+#define HUD_AMMO    4
+#define HUD_MSG     8
+#define HUD_ALL     15
+
+/* Text aus StringsUI. Der Block ist gesperrt, solange das Programm laeuft
+ * (siehe MSG_GEN_PROCESS_OPEN_APPLICATION), darum gilt der Zeiger immer. */
+#define STR(o)      ((char *) LMemDeref(o))
+
+/* Rechteck als vier Werte; rechts und unten gehoeren nicht mehr dazu */
+#define OVERLAP(l1, t1, r1, b1, l2, t2, r2, b2) \
+    ((l1) < (r2) && (l2) < (r1) && (t1) < (b2) && (t2) < (b1))
+
+@include "wklang.goh"
+@include "wland.goh"
+@include "wbild.goh"
+@include "wlogik.goh"
+
+/***********************************************************************
+ *              Zeitgeber
+ ***********************************************************************/
+
+/* Naechsten Tick bestellen. Der Zeitgeber laeuft nur einmal ab und wird
+ * am Ende von MSG_WF_TICK neu gestellt; so stauen sich auf langsamen
+ * Rechnern keine Nachrichten. */
+static void
+ArmTimer(void)
+{
+    if (!sTimerOn && sOpen) {
+        sTimerOn = TRUE;
+        sTimer = TimerStart(TIMER_EVENT_ONE_SHOT, @WField, STEP_TICKS,
+                            MSG_WF_TICK, 0, &sTimerId);
+    }
+}
+
+static void
+StopTimer(void)
+{
+    if (sTimerOn) {
+        TimerStop(sTimer, sTimerId);
+        sTimerOn = FALSE;
+    }
+}
+
+/***********************************************************************
+ *              Prozess: Start, Ende, Klang
+ ***********************************************************************/
+
+/***********************************************************************
+ *              MSG_GEN_PROCESS_OPEN_APPLICATION (WProcessClass)
+ ***********************************************************************
+ * ZWECK:       Programmstart: Texte sperren, Einstellungen lesen,
+ *              Klaenge anmelden, Farben passend zum Bildschirm waehlen.
+ * AUFGERUFEN:  System beim Programmstart
+ * PARAMETER:   attachFlags, launchBlock, extraState (nicht benutzt)
+ ***********************************************************************/
+@method WProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
+{
+    DisplayScheme ds;
+    word          w;
+    Boolean       colKnown;
+
+    MemLock(OptrToHandle(@StrPunkte));
+    sSeed ^= (word) TimerGetCount();
+    ReadBest();
+    /* InitFileReadInteger gibt FALSE zurueck, wenn der Eintrag da ist */
+    if (!InitFileReadInteger(INI_CAT, "Optionen", &w)) sOpts = (byte) w;
+    colKnown = !InitFileReadInteger(INI_CAT, "Farben", &w);
+    if (colKnown) sRgb = w ? COL_RGB : COL_16;
+    SoundInit();
+
+    /* Der Bildschirm muss bekannt sein, bevor das Fenster aufgeht und
+     * MSG_VIS_DRAW die Landschaft malt. */
+    @call WApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
+    sDispClass = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
+    if (!colKnown && sDispClass != DC_COLOR_8 && sDispClass != DC_GRAY_8 &&
+        sDispClass != DC_CF_RGB) sRgb = COL_16;
+    InitFigures();
+
+    @callsuper();
+
+    @call WColorList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sRgb, FALSE);
+    @call WOptList::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(sOpts, 0);
+}
+
+/***********************************************************************
+ *              MSG_GEN_PROCESS_CLOSE_APPLICATION (WProcessClass)
+ ***********************************************************************
+ * ZWECK:       Programmende: Zeitgeber anhalten, Klaenge freigeben,
+ *              Einstellungen sichern.
+ * AUFGERUFEN:  System beim Programmende
+ * RUECKGABE:   MemHandle der Oberklasse
+ ***********************************************************************/
+@method WProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
+{
+    StopTimer();
+    SoundExit();
+    InitFileWriteInteger(INI_CAT, "Optionen", sOpts);
+    InitFileWriteInteger(INI_CAT, "Farben", sRgb);
+    WriteBest();
+    MemUnlock(OptrToHandle(@StrPunkte));
+    return @callsuper();
+}
+
+/* Klang spielen: hier im Prozess-Thread, dem die Klaenge gehoeren */
+@method WProcessClass, MSG_WP_SOUND
+{
+    PlaySound(snd);
+}
+
+/***********************************************************************
+ *              Inhalt (WContentClass): Tastatur und Fokus
+ ***********************************************************************/
+
+/* Taste gedrueckt: ohne Alt/Strg zuerst dem Spielfeld anbieten. Was es
+ * nicht kennt (Menuekuerzel, Loslassen), bekommt die Oberklasse. */
+@method WContentClass, MSG_META_KBD_CHAR
+{
+    if ((flags & CF_FIRST_PRESS) && !(flags & CF_STATE_KEY) &&
+        !((flags >> 8) & (SS_LALT | SS_RALT | SS_LCTRL | SS_RCTRL))) {
+        if (@call WField::MSG_WF_KEY(character)) return;
+    }
+    @callsuper();
+}
+
+/* Ein anderes Fenster ist jetzt vorn: Spiel anhalten */
+@method WContentClass, MSG_META_LOST_SYS_FOCUS_EXCL
+{
+    @callsuper();
+    @send WField::MSG_WF_FOCUS_LOST();
+}
+
+/***********************************************************************
+ *              Spielfeld (WFieldClass): Fenster und Zeichnen
+ ***********************************************************************/
+
+@method WFieldClass, MSG_VIS_RECALC_SIZE
+{
+    return MAKE_SIZE_DWORD(VIEW_W, VIEW_H);
+}
+
+/* Fenster geht auf: ab jetzt wird gezeichnet, die Uhr laeuft */
+@method WFieldClass, MSG_VIS_OPEN
+{
+    @callsuper();
+    sOpen = TRUE;
+    sLast = TimerGetCount();
+    ArmTimer();
+    @call WView::MSG_META_GRAB_FOCUS_EXCL();
+    @call WView::MSG_META_GRAB_TARGET_EXCL();
+}
+
+/* Fenster geht zu oder wird zum Symbol: Uhr anhalten, ein laufendes
+ * Spiel pausieren, Zeichenflaechen freigeben */
+@method WFieldClass, MSG_VIS_CLOSE
+{
+    sOpen = FALSE;
+    StopTimer();
+    if (sMode == M_PLAY) sMode = M_PAUSE;
+    BufFree();
+    @callsuper();
+}
+
+/* GEOS will einen Teil des Spielfelds neu gezeichnet haben */
+@method WFieldClass, MSG_VIS_DRAW
+{
+    Rectangle mb;
+
+    orgX = pself->VI_bounds.R_left;
+    orgY = pself->VI_bounds.R_top;
+    curGs = gstate;
+    GrSaveState(gstate);
+    GrApplyTranslation(gstate, MakeWWFixed(orgX), MakeWWFixed(orgY));
+    GrGetMaskBounds(gstate, &mb);       /* rechts/unten einschliesslich */
+    if (mb.R_right >= mb.R_left && mb.R_bottom >= mb.R_top) {
+        PaintAround(mb.R_left, mb.R_top, mb.R_right + 1, mb.R_bottom + 1);
+        if (PANEL_ON) PaintPanel();
+    }
+    GrRestoreState(gstate);
+    curGs = NullHandle;
+}
+
+/***********************************************************************
+ *              MSG_WF_TICK (WFieldClass)
+ ***********************************************************************
+ * ZWECK:       Der Herzschlag: das Spiel um die vergangene Zeit
+ *              weiterrechnen und das Geaenderte zeichnen.
+ * AUFGERUFEN:  Zeitgeber, siehe ArmTimer
+ * HINWEIS:     In der Pause wird nur noch einmal gezeichnet und die Uhr
+ *              nicht neu gestellt; so kostet sie keine Rechenzeit.
+ ***********************************************************************/
+@method WFieldClass, MSG_WF_TICK
+{
+    dword now = TimerGetCount();
+    word  n;
+
+    sTimerOn = FALSE;
+    if (!sOpen) return;
+
+    /* Aus der vergangenen Zeit werden Schritte. Langsame Rechner lassen
+     * Bilder aus, das Spiel bleibt gleich schnell. */
+    n = (now - sLast > 60) ? 60 : (word) (now - sLast);
+    sLast = now;
+    sAcc += n;
+    n = sAcc / STEP_TICKS;
+    sAcc -= n * STEP_TICKS;
+    if (n > MAX_CATCHUP) n = MAX_CATCHUP;
+    while (n && sMode != M_PAUSE) {
+        Step();
+        n--;
+    }
+    DrawChanges();
+    if (sMode != M_PAUSE) ArmTimer();
+}
+
+/***********************************************************************
+ *              Spielfeld: Maus und Tastatur
+ ***********************************************************************/
+
+/* Klick: werfen, nachfuellen (Klick in die Leiste) oder auf einer Tafel
+ * weitermachen */
+@method WFieldClass, MSG_META_START_SELECT
+{
+    sword x = xPosition - pself->VI_bounds.R_left;
+    sword y = yPosition - pself->VI_bounds.R_top;
+
+    retVal->flags = MRF_PROCESSED;
+    @send WView::MSG_META_GRAB_FOCUS_EXCL();
+    if (sMode != M_PLAY) GoOn();
+    else if (y >= SH) StartReload();
+    else ThrowBall(x, y);
+    ArmTimer();
+}
+
+/* Taste aus MSG_META_KBD_CHAR. RUECKGABE: TRUE = verbraucht.
+ * character: oberes Byte Zeichensatz (CS_CONTROL = Steuertaste) */
+@method WFieldClass, MSG_WF_KEY
+{
+    byte    c = (byte) character;
+    Boolean used = TRUE;
+
+    if ((character >> 8) == CS_CONTROL) {
+        switch (c) {
+        case VC_ENTER:  GoOn(); break;
+        case VC_ESCAPE: TogglePause(); break;
+        case VC_F1:     HelpSendHelpNotification(HT_NORMAL_HELP, "TOC", HELP_FILE);
+                        break;
+        case VC_F2:     NewGame(); break;
+        default:        used = FALSE;
+        }
+    } else {
+        switch (c) {
+        case ' ':       if (sMode == M_PLAY) StartReload(); else GoOn();
+                        break;
+        case 'p': case 'P': TogglePause(); break;
+        case 'n': case 'N': NewGame(); break;
+        default:        used = FALSE;
+        }
+    }
+    ArmTimer();
+    return used;
+}
+
+/***********************************************************************
+ *              Spielfeld: Menues und Knoepfe
+ ***********************************************************************/
+
+/* Nach einem Knopf gehoert die Tastatur wieder dem Spielfeld */
+#define KEYS_BACK   @send WView::MSG_META_GRAB_FOCUS_EXCL()
+
+@method WFieldClass, MSG_WF_NEW
+{
+    NewGame();
+    KEYS_BACK;
+    ArmTimer();
+}
+
+/* Auf Titel- und Ergebnistafel tut der Knopf dasselbe wie ein Klick */
+@method WFieldClass, MSG_WF_PAUSE
+{
+    if (sMode == M_PLAY || sMode == M_PAUSE) TogglePause();
+    KEYS_BACK;
+    ArmTimer();
+}
+
+@method WFieldClass, MSG_WF_RELOAD
+{
+    StartReload();
+    KEYS_BACK;
+}
+
+@method WFieldClass, MSG_WF_BEST
+{
+    ShowTitle();
+    KEYS_BACK;
+    ArmTimer();
+}
+
+@method WFieldClass, MSG_WF_CLEAR_BEST
+{
+    memset(sBest, 0, sizeof(sBest));
+    sPlace = 0;
+    WriteBest();
+    sFull = TRUE;
+    ArmTimer();
+}
+
+@method WFieldClass, MSG_WF_FOCUS_LOST
+{
+    if (sMode == M_PLAY) TogglePause();
+}
+
+/* Toene und Schneefall aus dem Menue Optionen */
+@method WFieldClass, MSG_WF_SET_OPTIONS
+{
+    sOpts = (byte) selectedBooleans;
+}
+
+/* Anderer Bildersatz: Zeichenflaechen im neuen Format anlegen lassen */
+@method WFieldClass, MSG_WF_SET_COLORS
+{
+    sRgb = (byte) selection;
+    BufFree();
+    sFull = TRUE;
+    ArmTimer();
+}

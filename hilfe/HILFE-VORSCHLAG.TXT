@@ -1,0 +1,28 @@
+WICHTELWURF HILFE  (Vorschlag, Text fr GeoWrite; Kontext "TOC")
+
+WORUM GEHT ES?
+Freche Wichtel necken ein verschneites Bergdorf. Sie schweben an Ballons
+vorbei, sausen mit Schlitten und Ski den Hang hinunter und strecken aus
+Verstecken die Zunge heraus. Wirf 90 Sekunden lang mit Schneeb„llen zurck!
+
+BEDIENUNG
+Klick in die Landschaft: einen Schneeball dorthin werfen. Der Ball fliegt
+ein Drittel einer Sekunde, ziele also ein Stck vor den Wichtel.
+Leertaste oder Klick in die Leiste: neue Schneeb„lle formen. Sechs passen
+in den Vorrat. W„hrenddessen kannst du nicht werfen.
+P oder Esc: Pause und weiter. N oder F2: neues Spiel.
+
+PUNKTE
+Wichtel am Ballon 10, auf dem Schlitten 15, im Versteck 20, kleiner
+Wichtel in der Ferne 25. Eilpost-Eule: 25 Punkte Abzug, sie arbeitet nur!
+Ab dem fnften Treffer in Folge z„hlt jeder Treffer doppelt, bis ein Ball
+danebengeht oder die Eule trifft.
+
+EXTRAS
+Jeder Treffer an einer Laterne zndet sie an. Leuchten alle fnf, gibt es
+100 Punkte. Der Schneemann lftet den Hut, wenn du ihn triffst. Beim ersten
+Mal in jedem Spiel schenkt er dir fnf Sekunden.
+
+OPTIONEN
+T”ne und Schneefall ein oder aus. Ohne Schneefall l„uft das Spiel auf
+langsamen Rechnern flssiger. "16 Farben" ist fr VGA gedacht.

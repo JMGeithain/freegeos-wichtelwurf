@@ -1,0 +1,26 @@
+WICHTELWURF 1.0 FöR FREEGEOS
+============================
+
+Freche Wichtel necken ein verschneites Bergdorf. Wirf 90 Sekunden lang
+mit SchneebÑllen zurÅck!
+
+INSTALLATION
+  WICHTEL.GEO in den Ordner WORLD der FreeGEOS-Installation kopieren
+  und im GeoManager "Wichtelwurf" îffnen.
+  WICHTELEC.GEO ist die FehlerprÅf-Version.
+
+BEDIENUNG
+  Klick              Schneeball werfen (fliegt 1/3 Sekunde: vorhalten!)
+  Leertaste          nachfÅllen (auch: Klick in die Leiste)
+  P, Esc             Pause / weiter
+  N, F2              neues Spiel
+
+PUNKTE
+  Ballon 10, Schlitten 15, Versteck 20, kleine Wichtel in der Ferne 25,
+  Eilpost-Eule 25 Punkte Abzug. Ab dem fÅnften Treffer in Folge doppelt.
+  Alle fÅnf Laternen anzÅnden: 100 Punkte.
+  Schneemann treffen: einmal je Spiel 5 Sekunden mehr.
+
+GEOS.INI  [Wichtelwurf]  Bestenliste, Tîne, Schneefall, Farben
+
+2026 (c) by Mîllerjaner - Johannes Mîller, Syhra
