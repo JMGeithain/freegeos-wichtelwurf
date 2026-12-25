@@ -67,11 +67,21 @@ TNum(word v)
     TStr(d + n);
 }
 
+/* Systemschrift waehlen, dieselbe wie in Menues und Knoepfen.
+ * big: fett und 4 Punkt groesser, fuer das Ergebnis und die Punkte.
+ * Alle y-Angaben gelten fuer Zeilen von LINE_H bzw. LINE_BIG Bildpunkten;
+ * tDown rueckt die Schrift in die Mitte der Zeile. */
+#define LINE_H      15
+#define LINE_BIG    20
+static sword tDown;
+
 static void
-Font(word size, Boolean bold)
+Font(Boolean big)
 {
-    GrSetFont(curGs, FID_DTC_URW_SANS, MakeWWFixed(size));
-    GrSetTextStyle(curGs, bold ? TS_BOLD : 0, bold ? 0 : TS_BOLD);
+    GrSetFont(curGs, sFont, MakeWWFixed(big ? sFontSize + 4 : sFontSize));
+    GrSetTextStyle(curGs, big ? TS_BOLD : 0, big ? 0 : TS_BOLD);
+    tDown = ((big ? LINE_BIG : LINE_H) -
+             (sword) GrFontMetrics(curGs, GFMI_HEIGHT_ROUNDED)) / 2;
 }
 
 static void
@@ -86,12 +96,13 @@ TextColor(word c)
 static void
 TDraw(sword x, sword y)
 {
-    GrDrawText(curGs, x, y, tBuf, tLen);
+    GrDrawText(curGs, x, y + tDown, tBuf, tLen);
 }
 static void
 TCenter(sword x, sword y)
 {
-    GrDrawText(curGs, x - (sword) (GrTextWidth(curGs, tBuf, tLen) / 2), y, tBuf, tLen);
+    GrDrawText(curGs, x - (sword) (GrTextWidth(curGs, tBuf, tLen) / 2),
+               y + tDown, tBuf, tLen);
 }
 
 /***********************************************************************
@@ -123,7 +134,7 @@ DrawLabel(const Fig *f)
     TStr(f->p < 0 ? "-" : "+");
     TNum(f->p < 0 ? -f->p : f->p);
     if (f->q) TStr(" s");
-    Font(16, TRUE);
+    Font(TRUE);
     TextColor(CL_BLACK);
     TCenter(x - 1, y);
     TCenter(x + 1, y);
@@ -228,7 +239,7 @@ PaintHud(void)
     Area(CL_WHITE);
     GrFillRect(curGs, 0, SH + 1, SW, SH + 2);
 
-    Font(12, TRUE);
+    Font(FALSE);
     TextColor(CL_BLACK);
     TNew();
     TStr(STR(@StrPunkte));
@@ -486,9 +497,9 @@ PanelBest(sword y)
     word i;
 
     Bevel(PX0 + 24, PY0 + y, PX1 - 24, PY0 + y + 36, FALSE, CL_WHITE);
-    Font(12, TRUE);
+    Font(FALSE);
     PanelLine(y + 4, CL_TITLE, @StrBeste);
-    Font(12, FALSE);
+    Font(FALSE);
     if (!sBest[0]) {
         PanelLine(y + 19, CL_BLACK, @StrNiemand);
         return;
@@ -537,9 +548,9 @@ PanelTitle(void)
     static const char * const pts[4] = { "10 / 25", "15", "20", "-25" };
     word i;
 
-    Font(14, TRUE);
+    Font(FALSE);
     PanelLine(12, CL_WHITE, @StrTitel1);
-    Font(12, TRUE);
+    Font(FALSE);
     PanelLine(36, CL_BLACK, @StrTitel2);
     DrawSprite(SP_MBAL0, PX0 + 42, PY0 + 63);
     for (i = 0; i < 4; i++) {
@@ -549,11 +560,11 @@ PanelTitle(void)
         TStr(pts[i]);
         TCenter(PX0 + (sword) mid[i], PY0 + 118);
     }
-    Font(12, FALSE);
+    Font(FALSE);
     PanelLine(135, CL_BLACK, @StrTitel3);
     PanelLine(149, CL_BLACK, @StrTitel4);
     PanelBest(166);
-    Font(12, TRUE);
+    Font(FALSE);
     PanelLine(203, CL_ACCENT, @StrLos);
 }
 
@@ -565,21 +576,21 @@ PanelOver(void)
     word i;
     optr rank;
 
-    Font(14, TRUE);
+    Font(FALSE);
     PanelLine(12, CL_WHITE, @StrZeitUm);
     for (i = 0; i < 4 && sScore < rankLimit[i]; i++) ;
     rank = (i == 0) ? @StrRang4 : (i == 1) ? @StrRang3 :
            (i == 2) ? @StrRang2 : (i == 3) ? @StrRang1 : @StrRang0;
-    Font(18, TRUE);
+    Font(TRUE);
     TextColor(CL_TITLE);
     TNew();
     TStr(STR(@StrPunkteZ));
     TNum(sScore);
     TCenter(PCX, PY0 + 38);
-    Font(12, TRUE);
+    Font(FALSE);
     PanelLine(63, CL_ACCENT, rank);
 
-    Font(12, FALSE);
+    Font(FALSE);
     TextColor(CL_BLACK);
     TNew();
     TStr(STR(@StrTreffer));
@@ -593,7 +604,7 @@ PanelOver(void)
     TNum(sBestSerie);
     TCenter(PCX, PY0 + 102);
 
-    Font(12, TRUE);
+    Font(FALSE);
     if (sPlace == 1) PanelLine(130, CL_ACCENT, @StrRekord);
     else if (sPlace) {
         TextColor(CL_ACCENT);
@@ -607,7 +618,7 @@ PanelOver(void)
     DrawSprite(sPlace ? SP_PEEKX : SP_PEEKB, PX0 + 22, PY0 + 106);
     DrawSprite(sPlace ? SP_PEEKX : SP_PEEKC, PX1 - 66, PY0 + 106);
     PanelBest(160);
-    Font(12, TRUE);
+    Font(FALSE);
     PanelLine(203, CL_ACCENT, @StrNochmal);
 }
 
@@ -620,10 +631,10 @@ PaintPanel(void)
     if (sMode == M_TITLE) PanelTitle();
     else if (sMode == M_OVER) PanelOver();
     else {
-        Font(14, TRUE);
+        Font(FALSE);
         PanelLine(12, CL_WHITE, @StrPause);
         DrawSprite(SP_MAN3, PCX - 32, PY0 + 48);
-        Font(12, TRUE);
+        Font(FALSE);
         PanelLine(152, CL_BLACK, @StrWeiter);
         PanelLine(190, CL_ACCENT, @StrWeiter2);
     }

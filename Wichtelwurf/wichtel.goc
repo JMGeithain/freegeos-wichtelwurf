@@ -78,6 +78,8 @@
 #define BALL_FLIGHT 10          /* Flugzeit eines Balls in Schritten */
 #define RELOAD_TIME 5           /* Schritte, bis ein neuer Ball geformt ist */
 #define SERIE_DBL   5           /* ab diesem Treffer in Folge zaehlt es doppelt */
+#define MAX_FONT    12          /* groessere Systemschrift passt nicht mehr
+                                 * in Leiste und Tafel */
 #define NUM_BEST    5           /* Plaetze in der Bestenliste */
 
 /* Spielzustand (sMode) */
@@ -259,7 +261,7 @@
     HINT_MINIMUM_SIZE = { SST_PIXELS | 230, 0, 0 };     /* ganzer Titel */
 }
 @object GenGlyphClass WAboutLine1 = { GI_visMoniker = "Wichtelwurf"; }
-@object GenGlyphClass WAboutLine2 = { GI_visMoniker = "Version 1.0.1"; }
+@object GenGlyphClass WAboutLine2 = { GI_visMoniker = "Version 1.0.2"; }
 @object GenGlyphClass WAboutLogoGlyph = { GI_visMoniker = list { @WAboutLogo }; }
 @object GenGlyphClass WAboutLine4 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
 @object GenGlyphClass WAboutLine5 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }
@@ -513,6 +515,8 @@ static byte    sPlace;
 static byte    sOpts = OPT_SOUND | OPT_SNOW;
 static byte    sRgb = COL_RGB;          /* COL_...: Bildersatz und Farben */
 static byte    sDispClass = DC_COLOR_4; /* Art des Bildschirms (DC_...) */
+static FontID  sFont = FID_BERKELEY;    /* Systemschrift: die der Menues ... */
+static word    sFontSize = 10;          /* ... und ihre Groesse in Punkt */
 
 /* Zeitgeber */
 static TimerHandle sTimer;
@@ -605,6 +609,9 @@ StopTimer(void)
      * MSG_VIS_DRAW die Landschaft malt. */
     @call WApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
     sDispClass = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
+    sFont = ds.DS_fontID;               /* steht in GEOS.INI unter [ui] */
+    sFontSize = ds.DS_pointSize;
+    if (sFontSize > MAX_FONT) sFontSize = MAX_FONT;
     if (!colKnown && sDispClass != DC_COLOR_8 && sDispClass != DC_GRAY_8 &&
         sDispClass != DC_CF_RGB) sRgb = COL_16;
     InitFigures();

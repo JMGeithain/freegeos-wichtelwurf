@@ -60,7 +60,8 @@ Alles steht in `GEOS.INI` unter `[Wichtelwurf]`.
 
 30 Schritte je Sekunde; langsame Rechner lassen Bilder aus, das Spiel bleibt
 gleich schnell. Je Bild werden nur die geänderten Rechtecke erneuert. Alle Texte
-liegen in Ressourcen und lassen sich im ResEdit übersetzen. Kennung `WIWU`,
+liegen in Ressourcen und lassen sich im ResEdit übersetzen; geschrieben werden
+sie in der Systemschrift (`[ui]`, `fontid` und `fontsize`, höchstens 12 Punkt). Kennung `WIWU`,
 Hersteller-ID 16506.
 
 Figuren neu zeichnen (Python mit numpy und pillow):
