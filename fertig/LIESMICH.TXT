@@ -1,5 +1,6 @@
-WICHTELWURF 1.0.2 FöR FREEGEOS
+WICHTELWURF 1.0.5 FöR FREEGEOS
 ============================
+Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)
 
 Freche Wichtel necken ein verschneites Bergdorf. Wirf 90 Sekunden lang
 mit SchneebÑllen zurÅck!
@@ -24,3 +25,18 @@ PUNKTE
 GEOS.INI  [Wichtelwurf]  Bestenliste, Tîne, Schneefall, Farben
 
 2026 (c) by Mîllerjaner - Johannes Mîller, Syhra
+
+1.0.2: F1 îffnet die Hilfe Åber die OberflÑche (Inhaltsverzeichnis,
+wie der Fragezeichen-Knopf) statt sie selbst auszulîsen.
+
+NEU IN 1.0.4
+  Schraffur im Info-Fenster behoben: Dem Logo fehlte
+  die Endemarke GSEndString(). Sonst unverÑndert;
+  KI-Zeile im Info-Fenster bleibt. Lokal, nichts
+  hochgeladen.
+
+NEU IN 1.0.5
+  Alle Texte der Oberflaeche in der Systemschrift
+  Berkeley statt URW Sans, besser lesbar. Sonst
+  Fenster frei skalierbar bis bildschirmfuellend.
+  Sonst unveraendert. Von Johannes bestaetigt und hochgeladen.
