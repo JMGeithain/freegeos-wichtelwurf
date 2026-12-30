@@ -1,4 +1,10 @@
-# Wichtelwurf für FreeGEOS
+# Wichtelwurf 1.0.5 für FreeGEOS
+
+> **Version 1.0.5** (30. Dezember 2026): Alle selbst gezeichneten Texte der Oberfläche (Anzeigeleiste, Titel-, Pause- und Ergebnistafel, Punktzahlen) stehen jetzt in der Systemschrift Berkeley statt URW Sans, für bessere Lesbarkeit. Berkeley ist eine Bitmap-Schrift mit festen Größen (9/10/12/14/18 Punkt); gewünschte Größen werden auf die nächste vorhandene abgerundet. Das Fenster ist jetzt frei skalierbar bis bildschirmfüllend (Seitenverhältnis bleibt, graue Ränder möglich). Spiel, Hilfe und Info-Fenster (mit der Zeile „Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)“) sonst unverändert. Lokal, nichts hochgeladen; Johannes' Retest entscheidet.
+
+> **Version 1.0.4** (30. Dezember 2026): Ursache der Schraffur im Info-Fenster behoben: Der GString des Info-Logos (`Wichtelwurf/wlogo.goh`) fehlte die Endemarke `GSEndString()` (die Programmsymbole hatten sie schon; Maske/`BMT_MASK` war vorhanden, Logo bleibt transparent). Nur diese eine Zeile im Logo plus Versionsnummer geändert, sonst unverändert; die Zeile „Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)“ steht weiter im Info-Fenster. Lokal, nichts hochgeladen; Johannes' Retest entscheidet.
+
+> **Version 1.0.3** (28. Dezember 2026): Info-Fenster um die Zeile „Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)“ ergänzt; sonst unverändert. Lokal, nichts hochgeladen.
 
 Freche Wichtel necken ein verschneites Bergdorf, und du wirfst 90 Sekunden
 lang mit Schneebällen zurück. FreeGEOS-Fassung von
@@ -60,8 +66,7 @@ Alles steht in `GEOS.INI` unter `[Wichtelwurf]`.
 
 30 Schritte je Sekunde; langsame Rechner lassen Bilder aus, das Spiel bleibt
 gleich schnell. Je Bild werden nur die geänderten Rechtecke erneuert. Alle Texte
-liegen in Ressourcen und lassen sich im ResEdit übersetzen; geschrieben werden
-sie in der Systemschrift (`[ui]`, `fontid` und `fontsize`, höchstens 12 Punkt). Kennung `WIWU`,
+liegen in Ressourcen und lassen sich im ResEdit übersetzen. Kennung `WIWU`,
 Hersteller-ID 16506.
 
 Figuren neu zeichnen (Python mit numpy und pillow):
@@ -91,3 +96,11 @@ In FreeGEOS (CI-latest, Dezember 2026) unter DOSBox 0.74: 800 x 600 mit 64K und
 Fehlerprüf-Kernel. Noch nicht angehört: die Klänge (Testrechner ohne Ton).
 
 2026 © Johannes Möller, Syhra – Apache-Lizenz 2.0
+
+## Echte GeoWrite-Hilfe (25. Dezember 2026)
+
+Aus `hilfe/HILFE-VORSCHLAG.TXT` wurde die compilierte Hilfedatei `fertig/WICHTH.000` („Wichtelwurf Hilfe“) erzeugt (Berkeley-Systemschrift, Umlaute korrekt). Sie gehört nach `USERDATA\HELP`; F1 bzw. das Fragezeichen öffnet sie.  Nur eine Sprachfassung mit demselben Langnamen darf dort liegen.
+
+## Version 1.0.2 (25. Dezember 2026)
+
+F1 löst die Hilfe nicht mehr selbst aus (`HelpSendHelpNotification` aus dem beweglichen Code-Segment konnte nach dem Verschieben von Ressourcen mit KR-09 abstürzen, wie bei GeoWeihnacht 1.3). F1 geht jetzt wie eine unbekannte Taste an die Oberfläche weiter, die sie über `ATTR_GEN_HELP_FILE` („Wichtelwurf Hilfe“) und `ATTR_GEN_HELP_CONTEXT "TOC"` am Hauptfenster öffnet – derselbe Weg wie der Fragezeichen-Knopf, kein Doppel-Öffnen. In Basebox geprüft (F1 und Fragezeichen öffnen das Inhaltsverzeichnis, Thema und Schließen gehen, Kernfunktion läuft; Screenshot `bilder/hilfe.png`, Rot/Blau der Aufnahme korrigiert). Noch nicht hochgeladen.

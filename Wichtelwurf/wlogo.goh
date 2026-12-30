@@ -1,3 +1,13 @@
+/* GSEndString() am Ende der Logo-GString (30. Dezember 2026):
+ * Ohne diese Endemarke zeigte das Info-Fenster unter ISUI
+ * 1280x1024 ab dem zweiten Oeffnen Schraffur/Linien und blieb
+ * teils haengen (Minimal-App 29.12.: ohne Endemarke Artefakte,
+ * mit Endemarke 5x pixelgleich sauber, Logo sichtbar und
+ * transparent). Die Programmsymbole hatten die Endemarke
+ * schon, nur das Info-Logo nicht. Kein Logo-Pixel und sonst
+ * nichts am Dialog geaendert; die KI-Zeile im Info-Fenster
+ * ("Programmiert mit Hilfe von KI (Muse, ChatGPT und
+ * Claude)") bleibt unveraendert stehen. */
 @visMoniker WAboutLogo = {
     size = standard;
     style = icon;
@@ -280,5 +290,6 @@
 , 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77
 , 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77
 ,
+        GSEndString()
     }
 }

@@ -1,6 +1,6 @@
 ##############################################################################
 #
-#  PROJEKT:   Wichtelwurf 1.0 fuer FreeGEOS
+#  PROJEKT:   Wichtelwurf 1.0.5 fuer FreeGEOS
 #  DATEI:     wichtel.gp  -  Geode-Parameter fuer den GLUE-Linker
 #
 ##############################################################################

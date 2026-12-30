@@ -1,6 +1,6 @@
 /***********************************************************************
  *
- *  PROJEKT:   Wichtelwurf 1.0 fuer FreeGEOS
+ *  PROJEKT:   Wichtelwurf 1.0.5 fuer FreeGEOS
  *  DATEI:     wichtel.goc  -  Hauptdatei: Klassen, Oberflaeche, Nachrichten
  *
  *  Freche Wichtel necken ein verschneites Bergdorf: Sie schweben an
@@ -36,7 +36,10 @@
  */
 
 @include <stdapp.goh>
-@include <Objects/helpCC.goh>
+/* helpCC.goh wird seit 1.0.2 nicht mehr gebraucht: Die Hilfe
+ * loest allein die Oberflaeche aus (siehe F1-Zweig in
+ * MSG_META_KBD_CHAR), das Programm ruft keine Hilfe-Routine
+ * mehr selbst auf. */
 #include <timer.h>
 #include <string.h>
 #include <input.h>
@@ -70,16 +73,15 @@
 #define STEP_TICKS  2
 #define PER_SEC     30
 #define ROUND       (90 * PER_SEC)          /* Spieldauer: 90 Sekunden */
-#define MAX_CATCHUP 5           /* langsamer Rechner: so viele Schritte je
-                                 * Bild nachholen, darueber laeuft es langsamer */
+#define MAX_CATCHUP 15          /* langsamer Rechner / grosses Fenster: so viele
+                                 * Schritte je Bild nachholen (1/2 Sekunde),
+                                 * damit das Spieltempo gleich bleibt */
 
 /* Spielregeln */
 #define NUM_BALLS   6           /* Schneebaelle im Vorrat */
 #define BALL_FLIGHT 10          /* Flugzeit eines Balls in Schritten */
 #define RELOAD_TIME 5           /* Schritte, bis ein neuer Ball geformt ist */
 #define SERIE_DBL   5           /* ab diesem Treffer in Folge zaehlt es doppelt */
-#define MAX_FONT    12          /* groessere Systemschrift passt nicht mehr
-                                 * in Leiste und Tafel */
 #define NUM_BEST    5           /* Plaetze in der Bestenliste */
 
 /* Spielzustand (sMode) */
@@ -231,8 +233,6 @@
     GI_comp = @WFileMenu, @WGameMenu, @WOptMenu, @WView, @WToolbar,
               @WAboutDialog, @WClearDialog;
     HINT_SIZE_WINDOW_AS_DESIRED;
-    HINT_DISPLAY_NOT_RESIZABLE;
-    ATTR_GEN_DISPLAY_NOT_MAXIMIZABLE;
     HINT_CENTER_WINDOW;
     ATTR_GEN_HELP_CONTEXT = "TOC";
 }
@@ -254,18 +254,22 @@
 @object GenInteractionClass WAboutDialog = {
     GI_visMoniker = "Info \237ber Wichtelwurf";
     GI_comp = @WAboutLine1, @WAboutLine2, @WAboutLogoGlyph,
-              @WAboutLine4, @WAboutLine5, @WAboutOK;
+              @WAboutLine4, @WAboutLine5, @WAboutLine6, @WAboutOK;
     GII_visibility = GIV_DIALOG;
     GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
     HINT_CENTER_CHILDREN_HORIZONTALLY;
     HINT_MINIMUM_SIZE = { SST_PIXELS | 230, 0, 0 };     /* ganzer Titel */
 }
 @object GenGlyphClass WAboutLine1 = { GI_visMoniker = "Wichtelwurf"; }
-@object GenGlyphClass WAboutLine2 = { GI_visMoniker = "Version 1.0.2"; }
+@object GenGlyphClass WAboutLine2 = { GI_visMoniker = "Version 1.0.5"; }
 @object GenGlyphClass WAboutLogoGlyph = { GI_visMoniker = list { @WAboutLogo }; }
 @object GenGlyphClass WAboutLine4 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
 @object GenGlyphClass WAboutLine5 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }
 /* VMO_CANCEL: auch Esc schliesst das Fenster */
+/* KI-Hinweis (Johannes, 28.12.2026): Diese Zeile steht in
+ * allen seinen Info-Fenstern, damit sichtbar ist, dass das
+ * Programm mit Hilfe von KI erstellt wurde. */
+@object GenGlyphClass WAboutLine6 = { GI_visMoniker = "Programmiert mit Hilfe von KI (Muse, ChatGPT und Claude)"; }
 @object GenTriggerClass WAboutOK = {
     GI_visMoniker = @VMO_CANCEL, "OK";
     GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
@@ -371,17 +375,25 @@
 
 /* ---------- Spielfeld und Knopfleiste ---------- */
 
-/* Feste Groesse, keine Bildlaufleisten; alle Tasten gehen an WContent */
+/* Frei skalierbar bis bildschirmfuellend (1.0.5): Die Ansicht
+ * fuellt das Fenster und skaliert das 624 x 372-Raster stufenlos
+ * und seitenverhaeltnistreu hinein (GVA_SCALE_TO_FIT,
+ * GVI_docBounds) wie bei Metronom/GeoSynthy. Zeichnung und
+ * Mauskoordinaten bleiben in Dokumentkoordinaten, das Spiel
+ * selbst rechnet unveraendert. Start in Normalgroesse,
+ * Mindestgroesse = Normalgroesse. Keine Bildlaufleisten;
+ * alle Tasten gehen an WContent. */
 @object GenViewClass WView = {
     GI_attrs = @default | GA_KBD_SEARCH_PATH;
     GVI_content = @WContent;
-    GVI_attrs = @default | GVA_FOCUSABLE | GVA_SEND_ALL_KBD_CHARS;
-    GVI_horizAttrs = @default | GVDA_NO_LARGER_THAN_CONTENT
-                              | GVDA_NO_SMALLER_THAN_CONTENT;
-    GVI_vertAttrs  = @default | GVDA_NO_LARGER_THAN_CONTENT
-                              | GVDA_NO_SMALLER_THAN_CONTENT;
+    GVI_attrs = @default | GVA_FOCUSABLE | GVA_SEND_ALL_KBD_CHARS
+                         | GVA_SCALE_TO_FIT;
+    GVI_docBounds = { 0, 0, VIEW_W, VIEW_H };
     GVI_color = { C_LIGHT_GRAY, 0, 0, 0 };
-    HINT_FIXED_SIZE = { SST_PIXELS | VIEW_W, SST_PIXELS | VIEW_H, 0 };
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_INITIAL_SIZE = { SST_PIXELS | VIEW_W, SST_PIXELS | VIEW_H, 0 };
+    HINT_MINIMUM_SIZE = { SST_PIXELS | VIEW_W, SST_PIXELS | VIEW_H, 0 };
     HINT_DEFAULT_FOCUS;
     HINT_DEFAULT_TARGET;
 }
@@ -515,8 +527,6 @@ static byte    sPlace;
 static byte    sOpts = OPT_SOUND | OPT_SNOW;
 static byte    sRgb = COL_RGB;          /* COL_...: Bildersatz und Farben */
 static byte    sDispClass = DC_COLOR_4; /* Art des Bildschirms (DC_...) */
-static FontID  sFont = FID_BERKELEY;    /* Systemschrift: die der Menues ... */
-static word    sFontSize = 10;          /* ... und ihre Groesse in Punkt */
 
 /* Zeitgeber */
 static TimerHandle sTimer;
@@ -609,9 +619,6 @@ StopTimer(void)
      * MSG_VIS_DRAW die Landschaft malt. */
     @call WApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
     sDispClass = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
-    sFont = ds.DS_fontID;               /* steht in GEOS.INI unter [ui] */
-    sFontSize = ds.DS_pointSize;
-    if (sFontSize > MAX_FONT) sFontSize = MAX_FONT;
     if (!colKnown && sDispClass != DC_COLOR_8 && sDispClass != DC_GRAY_8 &&
         sDispClass != DC_CF_RGB) sRgb = COL_16;
     InitFigures();
@@ -664,6 +671,19 @@ StopTimer(void)
  * nicht kennt (Menuekuerzel, Loslassen), bekommt die Oberklasse. */
 @method WContentClass, MSG_META_KBD_CHAR
 {
+    /* F1 (1.0.2): nur beim ersten Druck an die Oberflaeche
+     * weiterreichen, die daraus ueber ATTR_GEN_HELP_FILE und
+     * ATTR_GEN_HELP_CONTEXT "TOC" die Hilfe oeffnet (siehe
+     * ausfuehrlich beim F1-Zweig in MSG_WF_KEY). Wiederholung
+     * und Loslassen werden geschluckt, damit die Hilfe nicht
+     * mehrfach aufgeht. Mit Alt/Strg bleibt F1 eine normale
+     * Taste fuer die Oberklasse (Menuekuerzel). */
+    if ((character >> 8) == CS_CONTROL && (byte) character == VC_F1 &&
+        !((flags >> 8) & (SS_LALT | SS_RALT | SS_LCTRL | SS_RCTRL))) {
+        if ((flags & CF_FIRST_PRESS) && !(flags & CF_RELEASE))
+            @send self::MSG_META_FUP_KBD_CHAR(character, flags, state);
+        return;
+    }
     if ((flags & CF_FIRST_PRESS) && !(flags & CF_STATE_KEY) &&
         !((flags >> 8) & (SS_LALT | SS_RALT | SS_LCTRL | SS_RCTRL))) {
         if (@call WField::MSG_WF_KEY(character)) return;
@@ -750,8 +770,13 @@ StopTimer(void)
         Step();
         n--;
     }
-    DrawChanges();
+    /* Zeitgeber VOR dem Zeichnen neu bestellen (1.0.5): Maximiert
+     * dauert das skalierte Zeichnen laenger; laeuft die Uhr
+     * waehrenddessen schon, bleibt das Tempo gleich statt
+     * sichtbar langsamer zu werden. Nur ein Zeitgeber zugleich
+     * (sTimerOn), also stauen sich keine Nachrichten. */
     if (sMode != M_PAUSE) ArmTimer();
+    DrawChanges();
 }
 
 /***********************************************************************
@@ -784,8 +809,30 @@ StopTimer(void)
         switch (c) {
         case VC_ENTER:  GoOn(); break;
         case VC_ESCAPE: TogglePause(); break;
-        case VC_F1:     HelpSendHelpNotification(HT_NORMAL_HELP, "TOC", HELP_FILE);
-                        break;
+        case VC_F1:
+            /* Hilfe NICHT selbst ausloesen (1.0.2): Bis 1.0.1
+             * stand hier HelpSendHelpNotification() mit den
+             * Literalen "TOC" und HELP_FILE. Diese Routine
+             * alloziert zuerst ihren Benachrichtigungs-Block -
+             * bewegliche Ressourcen koennen dabei wandern -
+             * und kopiert die Texte erst danach ueber die
+             * alten Zeiger. MSG_WF_KEY liegt aber im beweg-
+             * lichen, verwerfbaren Code-Segment; nach dem
+             * Verschieben zeigen die Zeiger ins Leere und F1
+             * kann mit KR-09 abstuerzen, sobald eine Hilfe-
+             * datei installiert ist (so bei GeoWeihnacht 1.3
+             * gesehen, dort in 1.3.1 behoben). Der Frage-
+             * zeichen-Knopf ging immer, weil die Oberflaeche
+             * die Hilfe selbst oeffnet. Darum meldet das
+             * Spielfeld F1 als unverbraucht (used = FALSE);
+             * MSG_META_KBD_CHAR reicht die Taste per
+             * MSG_META_FUP_KBD_CHAR an die Oberflaeche
+             * weiter, die ueber ATTR_GEN_HELP_FILE am
+             * Programmobjekt und ATTR_GEN_HELP_CONTEXT "TOC"
+             * am Hauptfenster das Inhaltsverzeichnis oeffnet
+             * - ein Weg fuer F1 und Fragezeichen, kein
+             * Doppel-Oeffnen. */
+            used = FALSE; break;
         case VC_F2:     NewGame(); break;
         default:        used = FALSE;
         }
