@@ -99,7 +99,7 @@ Fehlerprüf-Kernel. Noch nicht angehört: die Klänge (Testrechner ohne Ton).
 
 ## Echte GeoWrite-Hilfe (25. Dezember 2026)
 
-Aus `hilfe/HILFE-VORSCHLAG.TXT` wurde die compilierte Hilfedatei `fertig/WICHTH.000` („Wichtelwurf Hilfe“) erzeugt (Berkeley-Systemschrift, Umlaute korrekt). Sie gehört nach `USERDATA\HELP`; F1 bzw. das Fragezeichen öffnet sie.  Nur eine Sprachfassung mit demselben Langnamen darf dort liegen.
+Aus `hilfe/wichtelwurf.txt` wurde die compilierte Hilfedatei `fertig/WICHTH.000` („Wichtelwurf Hilfe“) erzeugt (mit `tools/hilfe.py`; Inhaltsverzeichnis mit blauen Pfeilen). Sie gehört nach `USERDATA\HELP`; F1 bzw. das Fragezeichen öffnet sie.  Nur eine Sprachfassung mit demselben Langnamen darf dort liegen.
 
 ## Version 1.0.2 (25. Dezember 2026)
 

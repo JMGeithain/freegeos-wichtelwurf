@@ -1,0 +1,29 @@
+# TOC | Wichtelwurf – Hilfe
+Freche Wichtel necken ein verschneites Bergdorf. Sie schweben an Ballons vorbei, sausen mit Schlitten und Ski den Hang hinunter und strecken aus Verstecken die Zunge heraus. Wirf 90 Sekunden lang mit Schneebällen zurück!
+> Bedienung -> Bedienung
+> Punkte -> Punkte
+> Extras -> Extras
+> Optionen -> Optionen
+
+# Bedienung | Bedienung
+* **Klick in die Landschaft:** einen Schneeball dorthin werfen. Der Ball fliegt ein Drittel einer Sekunde, ziele also ein Stück vor den Wichtel.
+* **Leertaste oder Klick in die Leiste:** neue Schneebälle formen. Sechs passen in den Vorrat. Währenddessen kannst du nicht werfen.
+* **P oder Esc:** Pause und weiter
+* **N oder F2:** neues Spiel
+
+# Punkte | Punkte
+* **Wichtel am Ballon:** 10
+* **Wichtel auf dem Schlitten:** 15
+* **Wichtel im Versteck:** 20
+* **Kleiner Wichtel in der Ferne:** 25
+* **Eilpost-Eule:** 25 Punkte Abzug, sie arbeitet nur!
+Ab dem fünften Treffer in Folge zählt jeder Treffer doppelt, bis ein Ball danebengeht oder die Eule trifft.
+
+# Extras | Extras
+**Laternen:** Jeder Treffer an einer Laterne zündet sie an. Leuchten alle fünf, gibt es 100 Punkte.
+**Schneemann:** Er lüftet den Hut, wenn du ihn triffst. Beim ersten Mal in jedem Spiel schenkt er dir fünf Sekunden.
+
+# Optionen | Optionen
+* **Töne** ein oder aus
+* **Schneefall** ein oder aus. Ohne Schneefall läuft das Spiel auf langsamen Rechnern flüssiger.
+* **16 Farben:** für VGA gedacht
